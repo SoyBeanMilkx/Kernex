@@ -20,7 +20,7 @@ kernex/
 │   ├── hook/main.c           # Hook 链进阶：优先级叠加、重入保护、before/after、local[]、动态启停
 │   ├── probe/main.c          # 内核探测：共享 BTF 结构体/成员偏移查询、符号解析与版本获取
 │   └── rpc/main.c            # 自定义 prctl RPC + 可选用户态 KX_APP_MAIN/KX_APP_EXIT 单文件联动
-├── tools/                    # check.py / pack.py / sym.py / kernex.cmake
+├── tools/                    # check.py / kcfi.py / pack.py / sym.py / kernex.cmake
 └── CMakeLists.txt
 ```
 
@@ -74,6 +74,7 @@ build/dist/
 │       └── kx_hub.elf        # 保留符号的微核 ELF（供离线反解栈）
 └── tools/
     ├── check.py
+    ├── kcfi.py
     ├── pack.py
     ├── sym.py
     ├── ko.lds
@@ -84,8 +85,14 @@ build/dist/
 
 ```cmake
 include(/path/to/dist/tools/kernex.cmake)
-kernex_add_module(my_mod SOURCES main.c)
+kernex_add_module(my_mod
+    SOURCES main.c helper.S
+    KCFI_SOURCES callbacks.c
+)
 ```
+
+- `SOURCES` 支持 `.c` 以及 `.S` / `.s` 汇编源文件；可选 `CFLAGS` 仅作用于 C 源文件。
+- `KCFI_SOURCES` 用于存放需被内核间接调用的导出回调函数（或薄封装），构建时自动启用 `-fsanitize=kcfi` 并提取双 hash（default + `normalize-integers`）写入 `.kx_cfi_alt`，同时在构建期拦截误生成的 KCFI caller 检查（`brk #0x8xxx`）；回调体建议保持直接调用，若需做间接调用请标注 `KX_KCFI_CALLBACK`（保留 callee hash 同时关闭 caller 检查）；不支持自动提取或需注册 `static` 回调时可使用 `KX_CFI_ALT_ENTRY(fn, def_hash, norm_hash)` 兜底。
 
 ## 设备端运行
 

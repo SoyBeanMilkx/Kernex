@@ -31,8 +31,9 @@
 #define KX_SHT_RELA     4
 #define KX_SHT_NOBITS   8
 
-#define KX_SHN_UNDEF      0
-#define KX_R_AARCH64_NONE 0
+#define KX_SHN_UNDEF       0
+#define KX_R_AARCH64_NONE  0
+#define KX_R_AARCH64_ABS64 257
 
 #define KX_ELF64_R_SYM(i)  ((uint32_t)((i) >> 32))
 #define KX_ELF64_R_TYPE(i) ((uint32_t)((i) & 0xffffffffULL))

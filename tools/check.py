@@ -114,6 +114,105 @@ def check_cfi(obj_path, objdump):
 
     print(f"[check/cfi] OK: {obj_path} -> all {len(required_syms)} KCFI preambles verified, zero caller traps")
 
+def _read_cstr(blob, off):
+    if off >= len(blob):
+        return ""
+    end = blob.find(b"\x00", off)
+    if end < 0:
+        end = len(blob)
+    return blob[off:end].decode("utf-8", errors="replace")
+
+def check_ko_kcfi_alt(ko_path, errors):
+    with open(ko_path, "rb") as f:
+        data = f.read()
+    if len(data) < 64:
+        errors.append(f"{ko_path} truncated ELF header")
+        return 0
+    (_ident, _type, _mach, _ver, _entry, _phoff, e_shoff,
+     _flags, _ehsz, _phent, _phnum, e_shent, e_shnum, e_shstrndx) = struct.unpack_from(
+        "<16sHHIQQQIHHHHHH", data, 0
+    )
+    if e_shent != 64 or e_shnum == 0 or e_shoff + e_shnum * 64 > len(data):
+        errors.append(f"{ko_path} malformed section header table")
+        return 0
+    shdrs = [struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * 64) for i in range(e_shnum)]
+    shstr_sh = shdrs[e_shstrndx]
+    shstrtab = data[shstr_sh[4]:shstr_sh[4] + shstr_sh[5]]
+
+    alt_idx = -1
+    sym_idx = -1
+    for i, sh in enumerate(shdrs):
+        sname = _read_cstr(shstrtab, sh[0])
+        if sname == ".kx_cfi_alt":
+            alt_idx = i
+        if sh[1] == 2:
+            sym_idx = i
+    if alt_idx < 0 or sym_idx < 0:
+        return 0
+
+    ash = shdrs[alt_idx]
+    if ash[5] == 0 or (ash[5] % 16) != 0:
+        errors.append(f".kx_cfi_alt size ({ash[5]}) must be a non-zero multiple of 16 in {ko_path}")
+        return 0
+
+    rela_sh = None
+    for sh in shdrs:
+        if sh[1] == 4 and sh[7] == alt_idx:
+            rela_sh = sh
+            break
+    if rela_sh is None:
+        errors.append(f"Missing .rela.kx_cfi_alt section in {ko_path}")
+        return 0
+
+    sym_sh = shdrs[sym_idx]
+    str_sh = shdrs[sym_sh[6]]
+    strtab = data[str_sh[4]:str_sh[4] + str_sh[5]]
+    nsyms = sym_sh[5] // 24
+    syms = [struct.unpack_from("<IBBHQQ", data, sym_sh[4] + i * 24) for i in range(nsyms)]
+
+    relas = {}
+    nrelas = rela_sh[5] // 24
+    for r in range(nrelas):
+        r_off, r_info, r_addend = struct.unpack_from("<QQq", data, rela_sh[4] + r * 24)
+        if (r_info & 0xFFFFFFFF) == 257:
+            relas[r_off] = (r_info >> 32, r_addend)
+
+    nent = ash[5] // 16
+    seen_syms = set()
+    for i in range(nent):
+        ent_off = i * 16
+        _fn_raw, def_hash, _norm_hash = struct.unpack_from("<QII", data, ash[4] + ent_off)
+        if ent_off not in relas:
+            errors.append(f".kx_cfi_alt entry #{i} at +0x{ent_off:x} missing R_AARCH64_ABS64 rela")
+            continue
+        r_sym, r_addend = relas[ent_off]
+        if r_sym >= nsyms:
+            errors.append(f".kx_cfi_alt entry #{i} references out-of-range symbol {r_sym}")
+            continue
+        st_name, _st_info, _st_other, st_shndx, st_val, _st_sz = syms[r_sym]
+        sname = _read_cstr(strtab, st_name)
+        if sname:
+            seen_syms.add(sname)
+        func_off = st_val + r_addend
+        if st_shndx == 0 or st_shndx >= e_shnum or func_off < 4:
+            errors.append(f".kx_cfi_alt entry #{i} ({sname or 'local'}) invalid target offset")
+            continue
+        tsh = shdrs[st_shndx]
+        if tsh[1] == 8 or (tsh[2] & 0x4) == 0 or func_off > tsh[5]:
+            errors.append(f".kx_cfi_alt entry #{i} ({sname or 'local'}) target not in exec section")
+            continue
+        actual_hash = struct.unpack_from("<I", data, tsh[4] + func_off - 4)[0]
+        if actual_hash != def_hash:
+            errors.append(
+                f".kx_cfi_alt entry #{i} ({sname or 'local'}) default_hash 0x{def_hash:08x} "
+                f"!= preamble 0x{actual_hash:08x} at +0x{func_off - 4:x}"
+            )
+
+    for req in ("init_module", "cleanup_module"):
+        if req not in seen_syms:
+            errors.append(f".kx_cfi_alt missing required SDK entry for {req} in {ko_path}")
+    return nent
+
 def check_ko(ko_path, readelf):
     errors = []
 
@@ -154,6 +253,7 @@ def check_ko(ko_path, readelf):
         "R_AARCH64_MOVW_UABS_G2",
         "R_AARCH64_MOVW_UABS_G2_NC",
         "R_AARCH64_MOVW_UABS_G3",
+        "R_AARCH64_LD_PREL_LO19",
         "R_AARCH64_ADR_PREL_LO21",
         "R_AARCH64_ADR_PREL_PG_HI21",
         "R_AARCH64_ADR_PREL_PG_HI21_NC",
@@ -182,13 +282,18 @@ def check_ko(ko_path, readelf):
             if parts[2] not in allowed_relocs:
                 errors.append(f"Unsupported Linux ARM64 kernel relocation in {cur_sec}: {parts[2]}")
 
+    nent = check_ko_kcfi_alt(ko_path, errors)
+
     if errors:
         sys.stderr.write(f"[check/ko] FAILED ({ko_path}):\n")
         for e in errors:
             sys.stderr.write(f"  - {e}\n")
         sys.exit(1)
 
-    print(f"[check/ko] OK: {ko_path} -> zero GOT/PLT relocs, pure RO .rodata, only module_layout UND")
+    print(
+        f"[check/ko] OK: {ko_path} -> zero GOT/PLT relocs, pure RO .rodata, "
+        f"{nent} KCFI alt entries verified, only module_layout UND"
+    )
 
 def main():
     ap = argparse.ArgumentParser()

@@ -25,9 +25,12 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 
 	const kx_elf64_shdr_t *ash = &v.shdrs[alt_idx];
 	const kx_elf64_shdr_t *rsh = &v.shdrs[alt_rela_idx];
+	if (ash->sh_type == KX_SHT_NOBITS || ash->sh_size < sizeof(struct kx_cfi_alt_entry))
+		return 0;
 	size_t nent = (size_t)(ash->sh_size / sizeof(struct kx_cfi_alt_entry));
 	size_t nrelas = (size_t)(rsh->sh_size / sizeof(kx_elf64_rela_t));
 	const kx_elf64_rela_t *relas = (const kx_elf64_rela_t *)(buf + rsh->sh_offset);
+	size_t unpatched_custom = 0;
 
 	for (size_t i = 0; i < nent; i++) {
 		uint64_t ent_off = (uint64_t)i * sizeof(struct kx_cfi_alt_entry);
@@ -38,7 +41,8 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 		int64_t addend = 0;
 		int found = 0;
 		for (size_t r = 0; r < nrelas; r++) {
-			if (relas[r].r_offset == ent_off) {
+			if (relas[r].r_offset == ent_off &&
+				KX_ELF64_R_TYPE(relas[r].r_info) == KX_R_AARCH64_ABS64) {
 				sym_idx = KX_ELF64_R_SYM(relas[r].r_info);
 				addend = relas[r].r_addend;
 				found = 1;
@@ -49,10 +53,23 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 			continue;
 
 		const kx_elf64_sym_t *sym = &v.syms[sym_idx];
-		const char *sname = kx_elf_sym_name(&v, sym_idx);
-		uint64_t func_off = sym->st_value + (uint64_t)addend;
-		if (sym->st_shndx >= v.eh->e_shnum || func_off < 4ULL)
+		if (sym->st_shndx == KX_SHN_UNDEF || sym->st_shndx >= v.eh->e_shnum)
 			continue;
+
+		uint64_t func_off = 0;
+		if (addend >= 0) {
+			if ((uint64_t)addend > UINT64_MAX - sym->st_value)
+				continue;
+			func_off = sym->st_value + (uint64_t)addend;
+		} else {
+			uint64_t neg = (uint64_t)(-(addend + 1)) + 1ULL;
+			if (neg > sym->st_value)
+				continue;
+			func_off = sym->st_value - neg;
+		}
+		if (func_off < 4ULL)
+			continue;
+
 		const kx_elf64_shdr_t *tsh = &v.shdrs[sym->st_shndx];
 		if (tsh->sh_type == KX_SHT_NOBITS || func_off > tsh->sh_size)
 			continue;
@@ -62,18 +79,29 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 		kx_read_u32_le(hash_slot, &cur_hash);
 
 		if (donor->cfi_mode == KX_DONOR_CFI_KCFI_NORM_INT) {
-			/* Linux 6.6+/6.12: rewrite default KCFI hash to normalize-integers hash
-			 */
+			/* Linux 6.6+/6.12: rewrite default KCFI hash to normalize-integers hash */
 			if (cur_hash == ent.default_hash)
 				kx_write_u32_le(hash_slot, ent.norm_hash);
-		} else if (donor->cfi_mode == KX_DONOR_CFI_KCFI_CUSTOM && sname) {
+		} else if (donor->cfi_mode == KX_DONOR_CFI_KCFI_CUSTOM) {
 			/* Custom KCFI build: clone donor init/exit preamble directly */
-			if (strcmp(sname, "init_module") == 0 && donor->donor_init_kcfi_hash)
+			const char *sname = kx_elf_sym_name(&v, sym_idx);
+			if (sname && strcmp(sname, "init_module") == 0 &&
+				donor->donor_init_kcfi_hash)
 				kx_write_u32_le(hash_slot, donor->donor_init_kcfi_hash);
-			else if (strcmp(sname, "cleanup_module") == 0 &&
+			else if (sname && strcmp(sname, "cleanup_module") == 0 &&
 				 donor->donor_exit_kcfi_hash)
 				kx_write_u32_le(hash_slot, donor->donor_exit_kcfi_hash);
+			else
+				unpatched_custom++;
 		}
+	}
+
+	if (unpatched_custom > 0) {
+		fprintf(stderr,
+			"[cortex] warn: custom KCFI kernel detected; %zu extra .kx_cfi_alt "
+			"callback(s) were not patched (only init_module/cleanup_module can be "
+			"cloned from donor)\n",
+			unpatched_custom);
 	}
 
 	return 0;

@@ -39,6 +39,7 @@ set(KERNEX_INCLUDE_DIR "${KERNEX_ROOT}/include")
 set(KERNEX_KERNEL_LIB  "${KERNEX_BIN_DIR}/libkernex.a")
 set(KERNEX_CORTEX_LIB  "${KERNEX_BIN_DIR}/libcortex.a")
 set(KERNEX_CHECK_PY    "${KERNEX_ROOT}/tools/check.py")
+set(KERNEX_KCFI_PY     "${KERNEX_ROOT}/tools/kcfi.py")
 set(KERNEX_PACK_PY     "${KERNEX_ROOT}/tools/pack.py")
 
 set(KERNEX_KERNEL_CFLAGS
@@ -50,55 +51,149 @@ set(KERNEX_KERNEL_CFLAGS
     -fno-unwind-tables -fno-exceptions
 )
 
+set(KERNEX_KERNEL_ASFLAGS
+    --target=aarch64-linux-gnu -g -Wall -Wextra -Werror
+    -DKX_FREESTANDING -I${KERNEX_INCLUDE_DIR}
+)
+
+set(KERNEX_KERNEL_RAW_ASFLAGS
+    --target=aarch64-linux-gnu -g -Wall -Wextra -Werror
+    -I${KERNEX_INCLUDE_DIR}
+)
+
+function(_kernex_obj_path out_var target abs_src)
+    file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${abs_src}")
+    if(_rel MATCHES "^\\.\\." OR IS_ABSOLUTE "${_rel}")
+        string(MD5 _h "${abs_src}")
+        string(SUBSTRING "${_h}" 0 8 _h8)
+        get_filename_component(_name "${abs_src}" NAME)
+        set(_rel "_ext_${_h8}_${_name}")
+    endif()
+    string(REPLACE "/" "__" _flat "${_rel}")
+    string(REPLACE "\\" "__" _flat "${_flat}")
+    string(REPLACE ":" "_" _flat "${_flat}")
+    set(${out_var} "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs/${_flat}.o" PARENT_SCOPE)
+endfunction()
+
 function(kernex_add_ko target)
-    cmake_parse_arguments(KX "NO_ALL" "OUTPUT" "SOURCES;INCLUDES;DEFINES" ${ARGN})
-    if(NOT KX_SOURCES)
-        message(FATAL_ERROR "kernex_add_ko(${target}): SOURCES is required")
+    cmake_parse_arguments(KX "NO_ALL" "OUTPUT" "SOURCES;KCFI_SOURCES;INCLUDES;DEFINES;CFLAGS" ${ARGN})
+    if(NOT KX_SOURCES AND NOT KX_KCFI_SOURCES)
+        message(FATAL_ERROR "kernex_add_ko(${target}): SOURCES or KCFI_SOURCES is required")
     endif()
     if(NOT KX_OUTPUT)
         set(KX_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.ko")
     endif()
     get_filename_component(_out_dir "${KX_OUTPUT}" DIRECTORY)
 
-    set(_extra "")
+    set(_inc_flags "")
     foreach(_inc IN LISTS KX_INCLUDES)
-        list(APPEND _extra "-I${_inc}")
+        get_filename_component(_abs_inc "${_inc}" ABSOLUTE)
+        list(APPEND _inc_flags "-I${_abs_inc}")
     endforeach()
+    set(_def_flags "")
     foreach(_def IN LISTS KX_DEFINES)
-        list(APPEND _extra "-D${_def}")
+        list(APPEND _def_flags "-D${_def}")
     endforeach()
 
+    set(_use_depfile FALSE)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.20" OR CMAKE_GENERATOR MATCHES "Ninja")
+        set(_use_depfile TRUE)
+    endif()
+
     set(_objs "")
+    set(_seen_srcs "")
     foreach(_src IN LISTS KX_SOURCES)
         get_filename_component(_abs "${_src}" ABSOLUTE)
-        file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_abs}")
-        if(_rel MATCHES "^\\.\\." OR IS_ABSOLUTE "${_rel}")
-            string(MD5 _h "${_abs}")
-            string(SUBSTRING "${_h}" 0 8 _h8)
-            get_filename_component(_name "${_abs}" NAME)
-            set(_rel "_ext_${_h8}_${_name}")
-        endif()
-        string(REPLACE "/" "__" _flat "${_rel}")
-        string(REPLACE "\\" "__" _flat "${_flat}")
-        string(REPLACE ":" "_" _flat "${_flat}")
-        set(_obj "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs/${_flat}.o")
+        list(APPEND _seen_srcs "${_abs}")
+        _kernex_obj_path(_obj "${target}" "${_abs}")
+        get_filename_component(_ext "${_abs}" LAST_EXT)
+
         set(_dep_args "")
         set(_dep_opt "")
-        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.20" OR CMAKE_GENERATOR MATCHES "Ninja")
-            set(_dep "${_obj}.d")
-            set(_dep_args -MMD -MF "${_dep}")
-            set(_dep_opt DEPFILE "${_dep}")
+        if(_ext STREQUAL ".s")
+            set(_cmd_flags ${KERNEX_KERNEL_RAW_ASFLAGS} ${_inc_flags})
+            set(_src_deps "${_abs}")
+        elseif(_ext STREQUAL ".S")
+            if(_use_depfile)
+                set(_dep "${_obj}.d")
+                set(_dep_args -MMD -MF "${_dep}")
+                set(_dep_opt DEPFILE "${_dep}")
+            endif()
+            set(_cmd_flags ${KERNEX_KERNEL_ASFLAGS} ${_inc_flags} ${_def_flags})
+            set(_src_deps "${_abs}" "${KERNEX_INCLUDE_DIR}/kernex.h")
+        else()
+            if(_use_depfile)
+                set(_dep "${_obj}.d")
+                set(_dep_args -MMD -MF "${_dep}")
+                set(_dep_opt DEPFILE "${_dep}")
+            endif()
+            set(_cmd_flags ${KERNEX_KERNEL_CFLAGS} ${KX_CFLAGS} ${_inc_flags} ${_def_flags})
+            set(_src_deps "${_abs}" "${KERNEX_INCLUDE_DIR}/kernex.h")
         endif()
+
         add_custom_command(
             OUTPUT "${_obj}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs"
-            COMMAND "${KERNEX_KCC}" ${KERNEX_KERNEL_CFLAGS} ${_extra} ${_dep_args} -c "${_abs}" -o "${_obj}"
-            DEPENDS "${_abs}" "${KERNEX_INCLUDE_DIR}/kernex.h"
+            COMMAND "${KERNEX_KCC}" ${_cmd_flags} ${_dep_args} -c "${_abs}" -o "${_obj}"
+            DEPENDS ${_src_deps}
             ${_dep_opt}
             VERBATIM
         )
         list(APPEND _objs "${_obj}")
     endforeach()
+
+    set(_kcfi_srcs "")
+    set(_kcfi_objs "")
+    set(_kcfi_pairs "")
+    foreach(_src IN LISTS KX_KCFI_SOURCES)
+        get_filename_component(_abs "${_src}" ABSOLUTE)
+        get_filename_component(_ext "${_abs}" LAST_EXT)
+        if(_ext STREQUAL ".S" OR _ext STREQUAL ".s")
+            message(FATAL_ERROR "kernex_add_ko(${target}): assembly file '${_src}' must be in SOURCES, not KCFI_SOURCES")
+        endif()
+        list(FIND _seen_srcs "${_abs}" _dup_idx)
+        if(NOT _dup_idx EQUAL -1)
+            message(FATAL_ERROR "kernex_add_ko(${target}): '${_src}' listed in both SOURCES and KCFI_SOURCES")
+        endif()
+        list(APPEND _seen_srcs "${_abs}")
+
+        _kernex_obj_path(_obj "${target}" "${_abs}")
+        set(_dep_args "")
+        set(_dep_opt "")
+        if(_use_depfile)
+            set(_dep "${_obj}.d")
+            set(_dep_args -MMD -MF "${_dep}")
+            set(_dep_opt DEPFILE "${_dep}")
+        endif()
+
+        add_custom_command(
+            OUTPUT "${_obj}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs"
+            COMMAND "${KERNEX_KCC}" ${KERNEX_KERNEL_CFLAGS} ${KX_CFLAGS} -fsanitize=kcfi ${_inc_flags} ${_def_flags}
+                    ${_dep_args} -c "${_abs}" -o "${_obj}"
+            DEPENDS "${_abs}" "${KERNEX_INCLUDE_DIR}/kernex.h"
+            ${_dep_opt}
+            VERBATIM
+        )
+        list(APPEND _objs "${_obj}")
+        list(APPEND _kcfi_srcs "${_abs}")
+        list(APPEND _kcfi_objs "${_obj}")
+        list(APPEND _kcfi_pairs --pair "${_abs}" "${_obj}")
+    endforeach()
+
+    if(_kcfi_objs)
+        set(_kcfi_alt_obj "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs/__kx_kcfi_alt.o")
+        add_custom_command(
+            OUTPUT "${_kcfi_alt_obj}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs"
+            COMMAND "${KERNEX_PYTHON3}" "${KERNEX_KCFI_PY}"
+                    --cc "${KERNEX_KCC}" --out "${_kcfi_alt_obj}" ${_kcfi_pairs}
+                    -- ${KERNEX_KERNEL_CFLAGS} ${KX_CFLAGS} ${_inc_flags} ${_def_flags}
+            DEPENDS ${_kcfi_srcs} ${_kcfi_objs} "${KERNEX_KCFI_PY}"
+            VERBATIM
+        )
+        list(APPEND _objs "${_kcfi_alt_obj}")
+    endif()
 
     add_custom_command(
         OUTPUT "${KX_OUTPUT}"
@@ -135,15 +230,31 @@ function(kernex_pack_ko ko_path out_blob)
 endfunction()
 
 function(kernex_add_module target)
-    cmake_parse_arguments(KX "" "MOD_NAME" "SOURCES;USER;INCLUDES;USER_INCLUDES" ${ARGN})
-    if(NOT KX_SOURCES)
-        message(FATAL_ERROR "kernex_add_module(${target}): SOURCES is required")
+    cmake_parse_arguments(KX "" "MOD_NAME" "SOURCES;KCFI_SOURCES;USER;INCLUDES;DEFINES;CFLAGS;USER_INCLUDES" ${ARGN})
+    if(NOT KX_SOURCES AND NOT KX_KCFI_SOURCES)
+        message(FATAL_ERROR "kernex_add_module(${target}): SOURCES or KCFI_SOURCES is required")
     endif()
 
     set(_ko   "${CMAKE_CURRENT_BINARY_DIR}/${target}.ko")
     set(_blob "${CMAKE_CURRENT_BINARY_DIR}/${target}_blob.c")
 
-    kernex_add_ko(${target}_ko SOURCES ${KX_SOURCES} INCLUDES ${KX_INCLUDES} OUTPUT "${_ko}")
+    set(_ko_args OUTPUT "${_ko}")
+    if(KX_SOURCES)
+        list(APPEND _ko_args SOURCES ${KX_SOURCES})
+    endif()
+    if(KX_KCFI_SOURCES)
+        list(APPEND _ko_args KCFI_SOURCES ${KX_KCFI_SOURCES})
+    endif()
+    if(KX_INCLUDES)
+        list(APPEND _ko_args INCLUDES ${KX_INCLUDES})
+    endif()
+    if(KX_DEFINES)
+        list(APPEND _ko_args DEFINES ${KX_DEFINES})
+    endif()
+    if(KX_CFLAGS)
+        list(APPEND _ko_args CFLAGS ${KX_CFLAGS})
+    endif()
+    kernex_add_ko(${target}_ko ${_ko_args})
 
     if(KX_MOD_NAME)
         kernex_pack_ko("${_ko}" "${_blob}" MOD_NAME "${KX_MOD_NAME}")

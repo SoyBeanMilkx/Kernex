@@ -182,6 +182,27 @@ extern const kx_client_exit_fn_t __kx_mod_exit;
 #define KX_INIT(_init_fn) const kx_client_init_fn_t __kx_mod_init = (_init_fn)
 #define KX_EXIT(_exit_fn) const kx_client_exit_fn_t __kx_mod_exit = (_exit_fn)
 
+/*
+ * Marks a callback in KCFI_SOURCES: preserves its 4-byte KCFI callee hash preamble
+ * while suppressing KCFI caller checks (brk #0x8xxx) on indirect calls inside the body.
+ */
+#define KX_KCFI_CALLBACK __attribute__((no_sanitize("kcfi")))
+
+/*
+ * Fallback macro for registering a KCFI callback's dual hashes (default + normalize-integers)
+ * in .kx_cfi_alt when automatic extraction via KCFI_SOURCES is unavailable or for static callbacks.
+ */
+#define KX_CFI_ALT_ENTRY(_fn, _def_hash, _norm_hash)                                               \
+	static const struct {                                                                      \
+		uint64_t func_addr;                                                                \
+		uint32_t default_hash;                                                             \
+		uint32_t norm_hash;                                                                \
+	} __kx_cfi_alt_##_fn __attribute__((used, aligned(8), section(".kx_cfi_alt"))) = {         \
+		(uint64_t)(uintptr_t)(_fn),                                                        \
+		(uint32_t)(_def_hash),                                                             \
+		(uint32_t)(_norm_hash),                                                            \
+	}
+
 /* Extracts struct kx_pt_regs * from an ARM64 __arm64_sys_* hook callback's args. */
 static inline struct kx_pt_regs *kx_syscall_regs(struct kx_hook_args *args) {
 	return (struct kx_pt_regs *)(uintptr_t)args->arg[0];

@@ -195,7 +195,7 @@ add_custom_target(dist
     COMMAND "${CMAKE_COMMAND}" -E copy "${S}/include/kernex.h" "${S}/include/syscall.h" "${B}/dist/include/"
     COMMAND "${CMAKE_COMMAND}" -E copy "${B}/libkernex.a" "${B}/libcortex.a" "${B}/kx_hub.elf" "${B}/dist/include/bin/"
     COMMAND "${CMAKE_COMMAND}" -E copy
-            "${S}/tools/check.py" "${S}/tools/pack.py" "${S}/tools/sym.py"
+            "${S}/tools/check.py" "${S}/tools/kcfi.py" "${S}/tools/pack.py" "${S}/tools/sym.py"
             "${S}/tools/kernex.cmake" "${S}/src/sdk/ko.lds" "${B}/dist/tools/"
     DEPENDS kernex
     VERBATIM
