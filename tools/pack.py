@@ -82,7 +82,7 @@ def main() -> None:
             text=True,
         )
         if p.returncode != 0:
-            sys.stderr.write(f"[pack_ko] objcopy --strip-debug failed:\n{p.stderr}\n")
+            sys.stderr.write(f"[pack] objcopy --strip-debug failed:\n{p.stderr}\n")
             sys.exit(1)
 
         with open(stripped_path, "rb") as f:
@@ -93,14 +93,14 @@ def main() -> None:
 
     mod_name = args.name if args.name else extract_mod_name(stripped_bytes)
     if not re.match(r"^[A-Za-z0-9_-]+$", mod_name):
-        sys.stderr.write(f"[pack_ko] Invalid module name: '{mod_name}'\n")
+        sys.stderr.write(f"[pack] Invalid module name: '{mod_name}'\n")
         sys.exit(1)
 
     gz_bytes = gzip.compress(stripped_bytes, compresslevel=9, mtime=0)
     emit_c_source(mod_name, gz_bytes, args.out)
 
     print(
-        f"[pack_ko] {args.ko} (name={mod_name}): "
+        f"[pack] {args.ko} (name={mod_name}): "
         f"raw={raw_size}B -> stripped={len(stripped_bytes)}B -> gz={len(gz_bytes)}B -> {args.out}"
     )
 

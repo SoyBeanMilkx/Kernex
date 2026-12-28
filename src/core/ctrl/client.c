@@ -113,7 +113,8 @@ int32_t kx_client_detach_impl(uint32_t client_id, struct kx_hub_teardown_info *o
 		kx_kutil_log(KX_LOG_WARN,
 			"kernex: client '%s' (id=%u) leaked %u resources (hooks=%u rpc=%u), "
 			"auto-reclaimed\n",
-			cname, client_id, total_leaks, leak_hooks, leak_rpc);
+			(uint64_t)(uintptr_t)cname, (uint64_t)client_id, (uint64_t)total_leaks,
+			(uint64_t)leak_hooks, (uint64_t)leak_rpc);
 	}
 
 	if (out_teardown)
@@ -121,7 +122,6 @@ int32_t kx_client_detach_impl(uint32_t client_id, struct kx_hub_teardown_info *o
 
 	int32_t rem = kx_atomic_sub_fetch(&g_kx_hub.refcount, 1);
 	if (rem == 0) {
-		kx_atomic_store_rel(&g_kx_hub.shutting_down, 1);
 		kx_hub_teardown_all();
 
 		if (out_teardown) {

@@ -133,7 +133,7 @@ void kx_hook_subsystem_fini(void) {
 				"kernex: hook slot %u (addr=0x%llx) still has %u blocked inflight "
 				"call(s); retaining exec pages to prevent UAF\n",
 				(uint64_t)i, s->target_addr,
-				(uint64_t)kx_atomic_load_acq(&s->inflight), 0ULL);
+				(uint64_t)kx_atomic_load_acq(&s->inflight));
 		}
 	}
 
@@ -615,7 +615,7 @@ static int32_t remove_node_from_slot_locked(struct kx_hook_slot *slot, uint32_t 
 				"kernex: hook on 0x%llx still has %u blocked inflight call(s); "
 				"slot pinned\n",
 				kx_atomic_load_rlx(&slot->target_addr),
-				(uint64_t)kx_atomic_load_acq(&slot->inflight), 0ULL, 0ULL);
+				(uint64_t)kx_atomic_load_acq(&slot->inflight));
 		}
 	} else {
 		if (drain_slot_inflight(slot)) {

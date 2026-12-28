@@ -17,6 +17,33 @@ int32_t kx_kutil_auth_check(uint32_t req_flags) {
 	return -KX_EPERM;
 }
 
+const char *kx_kutil_prepend_level(uint32_t level, const char *fmt, char *buf, size_t cap) {
+	if (!fmt)
+		return NULL;
+	if (level > 7U || fmt[0] == '\001')
+		return fmt;
+	size_t flen = kx_strlen(fmt);
+	if (!buf || flen + 3U > cap)
+		return fmt;
+	buf[0] = '\001';
+	buf[1] = (char)('0' + level);
+	kx_memcpy(buf + 2, fmt, flen + 1U);
+	return buf;
+}
+
+void kx_kutil_log(uint32_t level, const char *fmt, ...) {
+	if (!fmt)
+		return;
+	uint64_t a[6] = {0, 0, 0, 0, 0, 0};
+	int nargs = kx_count_fmt_args(fmt);
+	__builtin_va_list ap;
+	__builtin_va_start(ap, fmt);
+	for (int i = 0; i < nargs; i++)
+		a[i] = __builtin_va_arg(ap, uint64_t);
+	__builtin_va_end(ap);
+	kx_kutil_log_raw(level, fmt, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+
 #ifndef KX_HOST_TEST
 uint32_t kx_kutil_current_uid(void) {
 	uint64_t task = kx_get_current_task();
@@ -124,24 +151,10 @@ void kx_kutil_free(void *ptr, uint32_t flags) {
 
 void kx_kutil_log_raw(uint32_t level, const char *fmt, uint64_t a0, uint64_t a1, uint64_t a2,
 	uint64_t a3, uint64_t a4, uint64_t a5) {
-	(void)level;
 	if (!g_kx_hub.ksyms.printk || !fmt)
 		return;
-	g_kx_hub.ksyms.printk(fmt, a0, a1, a2, a3, a4, a5);
-}
-
-void kx_kutil_log(uint32_t level, const char *fmt, ...) {
-	if (!fmt)
-		return;
-	__builtin_va_list ap;
-	__builtin_va_start(ap, fmt);
-	uint64_t a0 = __builtin_va_arg(ap, uint64_t);
-	uint64_t a1 = __builtin_va_arg(ap, uint64_t);
-	uint64_t a2 = __builtin_va_arg(ap, uint64_t);
-	uint64_t a3 = __builtin_va_arg(ap, uint64_t);
-	uint64_t a4 = __builtin_va_arg(ap, uint64_t);
-	uint64_t a5 = __builtin_va_arg(ap, uint64_t);
-	__builtin_va_end(ap);
-	kx_kutil_log_raw(level, fmt, a0, a1, a2, a3, a4, a5);
+	char lbuf[256];
+	const char *pfmt = kx_kutil_prepend_level(level, fmt, lbuf, sizeof(lbuf));
+	g_kx_hub.ksyms.printk(pfmt, a0, a1, a2, a3, a4, a5);
 }
 #endif

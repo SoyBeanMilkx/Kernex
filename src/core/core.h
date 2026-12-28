@@ -7,6 +7,38 @@
 #pragma GCC visibility push(hidden)
 #endif
 
+#define kx_atomic_load_acq(ptr)       __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#define kx_atomic_load_rlx(ptr)       __atomic_load_n((ptr), __ATOMIC_RELAXED)
+#define kx_atomic_store_rel(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
+#define kx_atomic_add_fetch(ptr, val) __atomic_add_fetch((ptr), (val), __ATOMIC_ACQ_REL)
+#define kx_atomic_sub_fetch(ptr, val) __atomic_sub_fetch((ptr), (val), __ATOMIC_ACQ_REL)
+#define kx_atomic_cmpxchg(ptr, exp, des)                                                           \
+	__atomic_compare_exchange_n((ptr), (exp), (des), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)
+
+static inline int kx_atomic_inc_not_zero(volatile int32_t *ptr) {
+	int32_t cur = kx_atomic_load_acq(ptr);
+	while (cur > 0) {
+		if (kx_atomic_cmpxchg(ptr, &cur, cur + 1))
+			return 1;
+	}
+	return 0;
+}
+
+static inline void kx_raw_spin_lock(kx_spinlock_t *l) {
+	uint32_t expected = 0;
+	while (!__atomic_compare_exchange_n(
+		&l->locked, &expected, 1, 1, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+		expected = 0;
+#if defined(__aarch64__)
+		__asm__ volatile("yield" ::: "memory");
+#endif
+	}
+}
+
+static inline void kx_raw_spin_unlock(kx_spinlock_t *l) {
+	__atomic_store_n(&l->locked, 0, __ATOMIC_RELEASE);
+}
+
 typedef uint64_t (*kfn_kallsyms_lookup_t)(const char *name);
 typedef int (*kfn_kallsyms_on_each_t)(
 	int (*fn)(void *, const char *, void *, uint64_t), void *data);
@@ -75,9 +107,7 @@ struct kx_hub_state {
 	uint32_t kernel_version;
 	uint32_t page_size;
 	volatile int32_t refcount;
-	volatile int32_t shutting_down;
 	uint64_t session_token;
-	uint64_t prctl_hook_handle;
 };
 
 extern struct kx_hub_state g_kx_hub;
@@ -114,6 +144,7 @@ int64_t kx_kutil_copy_to_user(void *udst, const void *src, uint64_t len);
 int64_t kx_kutil_copy_from_user_nofault(void *dst, const void *usrc, uint64_t len);
 void *kx_kutil_alloc(uint64_t size, uint32_t flags);
 void kx_kutil_free(void *ptr, uint32_t flags);
+const char *kx_kutil_prepend_level(uint32_t level, const char *fmt, char *buf, size_t cap);
 void kx_kutil_log_raw(uint32_t level, const char *fmt, uint64_t a0, uint64_t a1, uint64_t a2,
 	uint64_t a3, uint64_t a4, uint64_t a5);
 void kx_kutil_log(uint32_t level, const char *fmt, ...);

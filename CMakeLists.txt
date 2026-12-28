@@ -36,6 +36,7 @@ set(B "${CMAKE_BINARY_DIR}")
 set(KERNEX_ROOT "${S}")
 set(KERNEX_BIN_DIR "${B}")
 set(KERNEX_NDK_BIN "${NDK_BIN}")
+set(KERNEX_PYTHON3 "${Python3_EXECUTABLE}")
 include("${S}/tools/kernex.cmake")
 
 set(KCC      "${KERNEX_KCC}")
@@ -157,34 +158,12 @@ add_custom_command(
 set(DEMO_BINS "")
 function(kx_add_demo name)
     set(_src  "${S}/demo/${name}/main.c")
-    set(_obj  "${B}/obj/demo/${name}.o")
     set(_ko   "${B}/demo/${name}.ko")
     set(_blob "${B}/demo/${name}_blob.c")
     set(_bin  "${B}/demo/${name}")
 
-    add_custom_command(
-        OUTPUT "${_obj}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/obj/demo"
-        COMMAND "${KCC}" ${SDK_FLAGS} -MMD -MF "${_obj}.d" -c "${_src}" -o "${_obj}"
-        DEPENDS "${_src}"
-        DEPFILE "${_obj}.d"
-        VERBATIM
-    )
-    add_custom_command(
-        OUTPUT "${_ko}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/demo"
-        COMMAND "${KLD}" -r -T "${S}/src/sdk/ko.lds" -u init_module -u cleanup_module -u __this_module
-                -o "${_ko}" "${_obj}" "${B}/libkernex.a"
-        COMMAND "${PY}" "${S}/tools/check.py" --mode=ko --elf "${_ko}" --readelf "${KREADELF}"
-        DEPENDS "${_obj}" "${B}/libkernex.a" "${S}/src/sdk/ko.lds" "${S}/tools/check.py"
-        VERBATIM
-    )
-    add_custom_command(
-        OUTPUT "${_blob}"
-        COMMAND "${PY}" "${S}/tools/pack.py" --ko "${_ko}" --objcopy "${KOBJCOPY}" --out "${_blob}"
-        DEPENDS "${_ko}" "${S}/tools/pack.py"
-        VERBATIM
-    )
+    kernex_add_ko(demo_${name}_ko NO_ALL SOURCES "${_src}" OUTPUT "${_ko}")
+    kernex_pack_ko("${_ko}" "${_blob}")
 
     set(_user_srcs "${_blob}")
     set(_user_deps "${_blob}" "${B}/libcortex.a")

@@ -131,11 +131,16 @@ struct kx_load_opts {
 	int verbose;               /* 1 = log diagnostic steps to stderr */
 };
 
+enum kx_cli_action {
+	KX_ACTION_RUN = 0,
+	KX_ACTION_STATUS,
+	KX_ACTION_UNLOAD,
+	KX_ACTION_HELP,
+};
+
 struct kx_cli_args {
 	struct kx_load_opts load_opts;
-	int do_status;
-	int do_unload;
-	int do_help;
+	enum kx_cli_action action;
 	int keep_ko;
 	int app_argc;
 	char **app_argv;

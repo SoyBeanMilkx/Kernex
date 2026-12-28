@@ -21,34 +21,35 @@ int kx_user_decompress_gz(
 	if (inflateInit2(&zs, 16 + MAX_WBITS) != Z_OK)
 		return -EINVAL;
 
+	int rc = 0;
+	uint8_t *buf = NULL;
+	size_t final_len = 0;
 	size_t cap = gz_len * 4U;
 	if (cap < 65536U)
 		cap = 65536U;
 	if (cap > KX_GZ_MAX_OUTPUT_SIZE)
 		cap = KX_GZ_MAX_OUTPUT_SIZE;
 
-	uint8_t *buf = (uint8_t *)malloc(cap);
+	buf = (uint8_t *)malloc(cap);
 	if (!buf) {
-		inflateEnd(&zs);
-		return -ENOMEM;
+		rc = -ENOMEM;
+		goto out;
 	}
 
 	int zrc = Z_OK;
 	while (zrc != Z_STREAM_END) {
 		if (zs.total_out >= cap) {
 			if (cap >= KX_GZ_MAX_OUTPUT_SIZE) {
-				free(buf);
-				inflateEnd(&zs);
-				return -EFBIG;
+				rc = -EFBIG;
+				goto out;
 			}
 			size_t new_cap = cap * 2U;
 			if (new_cap > KX_GZ_MAX_OUTPUT_SIZE)
 				new_cap = KX_GZ_MAX_OUTPUT_SIZE;
 			uint8_t *nb = (uint8_t *)realloc(buf, new_cap);
 			if (!nb) {
-				free(buf);
-				inflateEnd(&zs);
-				return -ENOMEM;
+				rc = -ENOMEM;
+				goto out;
 			}
 			buf = nb;
 			cap = new_cap;
@@ -59,26 +60,27 @@ int kx_user_decompress_gz(
 
 		zrc = inflate(&zs, Z_NO_FLUSH);
 		if (zrc != Z_OK && zrc != Z_STREAM_END) {
-			free(buf);
-			inflateEnd(&zs);
-			return -EINVAL;
+			rc = -EINVAL;
+			goto out;
 		}
 		if (zrc == Z_OK && zs.avail_in == 0 && zs.avail_out > 0) {
-			free(buf);
-			inflateEnd(&zs);
-			return -EINVAL;
+			rc = -EINVAL;
+			goto out;
 		}
 	}
 
-	size_t final_len = (size_t)zs.total_out;
-	inflateEnd(&zs);
-
+	final_len = (size_t)zs.total_out;
 	if (final_len == 0) {
-		free(buf);
-		return -EINVAL;
+		rc = -EINVAL;
+		goto out;
 	}
 
 	*out_buf = buf;
 	*out_len = final_len;
-	return 0;
+	buf = NULL;
+
+out:
+	inflateEnd(&zs);
+	free(buf);
+	return rc;
 }

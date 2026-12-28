@@ -125,7 +125,6 @@ int32_t kx_rpc_subsystem_init(void) {
 			NULL, &g_rpc.prctl_hook_handle);
 		if (rc != KX_OK)
 			return rc;
-		g_kx_hub.prctl_hook_handle = g_rpc.prctl_hook_handle;
 	}
 	return KX_OK;
 }
@@ -134,7 +133,6 @@ void kx_rpc_subsystem_fini(void) {
 	if (g_rpc.prctl_hook_handle) {
 		kx_hook_del_impl(KX_CLIENT_ID_HUB, g_rpc.prctl_hook_handle);
 		g_rpc.prctl_hook_handle = 0;
-		g_kx_hub.prctl_hook_handle = 0;
 	}
 	kx_memset(g_rpc.entries, 0, sizeof(g_rpc.entries));
 }

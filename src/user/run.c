@@ -99,6 +99,7 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 	g_run.ops = *ops;
 
 	int pure_module = (g_run.ops.app_main == NULL);
+	int exit_code = 0;
 
 	char **app_argv = (char **)calloc((size_t)argc + 1U, sizeof(char *));
 	if (!app_argv)
@@ -110,35 +111,32 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 
 	const char *bad_arg = NULL;
 	if (kx_cli_parse(argc, argv, pure_module, &cli, &bad_arg) != 0) {
-		fprintf(stderr,
-			"[cortex] invalid option or missing value: '%s' (try '%s %shelp')\n",
+		fprintf(stderr, "[cortex] invalid or conflicting option: '%s' (try '%s %shelp')\n",
 			bad_arg ? bad_arg : "", argv[0], pure_module ? "--" : "--kx-");
-		free(app_argv);
-		return 2;
+		exit_code = 2;
+		goto out;
 	}
 
 	g_run.load_opts = cli.load_opts;
 	g_run.keep_ko = cli.keep_ko;
 
-	if (cli.do_help) {
+	switch (cli.action) {
+	case KX_ACTION_HELP:
 		kx_cli_print_help(argv[0], __kx_embedded_mod_name, pure_module);
-		free(app_argv);
-		return 0;
-	}
-
-	if (cli.do_status) {
-		int rc = g_run.ops.print_status(0);
-		free(app_argv);
-		return (rc == 0) ? 0 : 1;
-	}
-
-	if (cli.do_unload) {
+		goto out;
+	case KX_ACTION_STATUS:
+		exit_code = (g_run.ops.print_status(0) == 0) ? 0 : 1;
+		goto out;
+	case KX_ACTION_UNLOAD: {
 		int rc = g_run.ops.unload_ko(__kx_embedded_mod_name, &g_run.load_opts);
 		if (rc != 0)
 			fprintf(stderr, "[cortex] unload '%s' failed: %d (%s)\n",
 				__kx_embedded_mod_name, rc, strerror(-rc));
-		free(app_argv);
-		return (rc == 0) ? 0 : 1;
+		exit_code = (rc == 0) ? 0 : 1;
+		goto out;
+	}
+	case KX_ACTION_RUN:
+		break;
 	}
 
 	int rc = g_run.ops.load_gz(__kx_embedded_ko_gz, __kx_embedded_ko_gz_len, &g_run.load_opts);
@@ -146,15 +144,14 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 		if (pure_module) {
 			printf("[cortex] '%s' is already loaded (run '%s --unload' to remove)\n",
 				__kx_embedded_mod_name, argv[0]);
-			free(app_argv);
-			return 0;
+			goto out;
 		}
 		g_run.keep_ko = 1;
 	} else if (rc != 0) {
 		fprintf(stderr, "[cortex] load '%s' failed: %d (%s)\n", __kx_embedded_mod_name, rc,
 			strerror(-rc));
-		free(app_argv);
-		return 1;
+		exit_code = 1;
+		goto out;
 	} else {
 		g_run.ko_loaded = 1;
 	}
@@ -177,10 +174,11 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 	}
 
 	int unload_rc = finish_run();
+	exit_code = (app_rc != 0) ? app_rc : ((unload_rc == 0) ? 0 : 1);
+
+out:
 	free(app_argv);
-	if (app_rc != 0)
-		return app_rc;
-	return (unload_rc == 0) ? 0 : 1;
+	return exit_code;
 }
 
 int kx_cortex_main(int argc, char **argv) {

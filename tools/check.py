@@ -11,7 +11,7 @@ KX_HUB_PAGE_ALIGN = 0x4000
 def run_cmd(cmd):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if p.returncode != 0:
-        sys.stderr.write(f"[check_pic] command failed: {' '.join(cmd)}\n{p.stderr}\n")
+        sys.stderr.write(f"[check] command failed: {' '.join(cmd)}\n{p.stderr}\n")
         sys.exit(1)
     return p.stdout
 
@@ -69,12 +69,12 @@ def check_hub(elf_path, bin_path, readelf, objdump):
             break
 
     if errors:
-        sys.stderr.write("[check_pic] FAILED:\n")
+        sys.stderr.write("[check] FAILED:\n")
         for e in errors:
             sys.stderr.write(f"  - {e}\n")
         sys.exit(1)
 
-    print(f"[check_pic] OK: {elf_path} -> zero relocations, zero GOT/PLT, zero FP/SIMD, "
+    print(f"[check] OK: {elf_path} -> zero relocations, zero GOT/PLT, zero FP/SIMD, "
           f"text=0x{text_sz:x}, data_filesz=0x{data_filesz:x}, total=0x{total_sz:x}, bin={len(blob)}B")
 
 def check_cfi(obj_path, objdump):
@@ -83,7 +83,7 @@ def check_cfi(obj_path, objdump):
 
     for line in dis_out.splitlines():
         if re.search(r"\bbrk\s+#0x8[0-9a-fA-F]{3}\b", line):
-            errors.append(f"Unexpected KCFI caller check trap inside cfi_bridge.o: {line.strip()}")
+            errors.append(f"Unexpected KCFI caller check trap inside cfi_c.o: {line.strip()}")
 
     required_syms = [
         "init_module",
@@ -107,12 +107,12 @@ def check_cfi(obj_path, objdump):
             errors.append(f"Callback symbol {sym} missing 4-byte KCFI hash preamble")
 
     if errors:
-        sys.stderr.write("[check_pic/cfi] FAILED:\n")
+        sys.stderr.write("[check/cfi] FAILED:\n")
         for e in errors:
             sys.stderr.write(f"  - {e}\n")
         sys.exit(1)
 
-    print(f"[check_pic/cfi] OK: {obj_path} -> all {len(required_syms)} KCFI preambles verified, zero caller traps")
+    print(f"[check/cfi] OK: {obj_path} -> all {len(required_syms)} KCFI preambles verified, zero caller traps")
 
 def check_ko(ko_path, readelf):
     errors = []
@@ -183,12 +183,12 @@ def check_ko(ko_path, readelf):
                 errors.append(f"Unsupported Linux ARM64 kernel relocation in {cur_sec}: {parts[2]}")
 
     if errors:
-        sys.stderr.write(f"[check_pic/ko] FAILED ({ko_path}):\n")
+        sys.stderr.write(f"[check/ko] FAILED ({ko_path}):\n")
         for e in errors:
             sys.stderr.write(f"  - {e}\n")
         sys.exit(1)
 
-    print(f"[check_pic/ko] OK: {ko_path} -> zero GOT/PLT relocs, pure RO .rodata, only module_layout UND")
+    print(f"[check/ko] OK: {ko_path} -> zero GOT/PLT relocs, pure RO .rodata, only module_layout UND")
 
 def main():
     ap = argparse.ArgumentParser()

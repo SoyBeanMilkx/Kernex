@@ -30,6 +30,13 @@ static const struct kx_cli_opt_spec *find_opt(const char *arg, int pure_module) 
 	return NULL;
 }
 
+static int set_action(struct kx_cli_args *out, enum kx_cli_action act) {
+	if (out->action != KX_ACTION_RUN && out->action != act)
+		return -EINVAL;
+	out->action = act;
+	return 0;
+}
+
 void kx_cli_print_help(const char *prog, const char *mod_name, int pure_module) {
 	const char *p = pure_module ? "--" : "--kx-";
 	fprintf(stderr, "Usage: %s [options] (embedded module: %s)\n", prog, mod_name);
@@ -52,6 +59,7 @@ int kx_cli_parse(
 	char **app_argv = out->app_argv;
 	memset(out, 0, sizeof(*out));
 	out->app_argv = app_argv;
+	out->action = KX_ACTION_RUN;
 	out->app_argv[out->app_argc++] = argv[0];
 	if (out_bad_arg)
 		*out_bad_arg = NULL;
@@ -78,10 +86,25 @@ int kx_cli_parse(
 			out->keep_ko = 1;
 			break;
 		case KX_OPT_UNLOAD:
-			out->do_unload = 1;
+			if (set_action(out, KX_ACTION_UNLOAD) != 0) {
+				if (out_bad_arg)
+					*out_bad_arg = argv[i];
+				return -EINVAL;
+			}
 			break;
 		case KX_OPT_STATUS:
-			out->do_status = 1;
+			if (set_action(out, KX_ACTION_STATUS) != 0) {
+				if (out_bad_arg)
+					*out_bad_arg = argv[i];
+				return -EINVAL;
+			}
+			break;
+		case KX_OPT_HELP:
+			if (set_action(out, KX_ACTION_HELP) != 0) {
+				if (out_bad_arg)
+					*out_bad_arg = argv[i];
+				return -EINVAL;
+			}
 			break;
 		case KX_OPT_DONOR:
 			if (i + 1 >= argc || !argv[i + 1] || !argv[i + 1][0]) {
@@ -96,9 +119,6 @@ int kx_cli_parse(
 			break;
 		case KX_OPT_VERBOSE:
 			out->load_opts.verbose = 1;
-			break;
-		case KX_OPT_HELP:
-			out->do_help = 1;
 			break;
 		}
 	}

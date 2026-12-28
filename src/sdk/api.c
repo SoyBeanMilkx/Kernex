@@ -1,43 +1,5 @@
 #include "sdk.h"
 
-static int count_fmt_args(const char *fmt) {
-	int n = 0;
-	for (const char *p = fmt; *p && n < 6; p++) {
-		if (*p != '%')
-			continue;
-		p++;
-		if (!*p)
-			break;
-		if (*p == '%')
-			continue;
-		while (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '0')
-			p++;
-		if (*p == '*') {
-			n++;
-			p++;
-		} else {
-			while (*p >= '0' && *p <= '9')
-				p++;
-		}
-		if (*p == '.') {
-			p++;
-			if (*p == '*') {
-				n++;
-				p++;
-			} else {
-				while (*p >= '0' && *p <= '9')
-					p++;
-			}
-		}
-		while (*p == 'h' || *p == 'l' || *p == 'z' || *p == 't' || *p == 'j')
-			p++;
-		if (!*p)
-			break;
-		n++;
-	}
-	return (n > 6) ? 6 : n;
-}
-
 uint32_t kx_client_id(struct kx_client *c) {
 	return c ? c->client_id : 0U;
 }
@@ -228,7 +190,7 @@ void kx_log(struct kx_client *c, uint32_t level, const char *fmt, ...) {
 	if (!c || !c->api || !c->api->log_raw || !fmt)
 		return;
 	uint64_t a[6] = {0, 0, 0, 0, 0, 0};
-	int nargs = count_fmt_args(fmt);
+	int nargs = kx_count_fmt_args(fmt);
 	__builtin_va_list ap;
 	__builtin_va_start(ap, fmt);
 	for (int i = 0; i < nargs; i++)

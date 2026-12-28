@@ -15,26 +15,7 @@
 
 #ifndef __ASSEMBLER__
 
-#define KX_ARRAY_SIZE(a)    (sizeof(a) / sizeof((a)[0]))
-#define KX_ALIGN_UP(x, a)   (((x) + ((a) - 1)) & ~((a) - 1))
-#define KX_ALIGN_DOWN(x, a) ((x) & ~((a) - 1))
-#define KX_MIN(a, b)        ((a) < (b) ? (a) : (b))
-
-#define KX_LIKELY(x)   __builtin_expect(!!(x), 1)
-#define KX_UNLIKELY(x) __builtin_expect(!!(x), 0)
-
-#define KX_SECTION(s) __attribute__((section(s)))
-#define KX_USED       __attribute__((used))
-#define KX_ALIGNED(n) __attribute__((aligned(n)))
-#define KX_WEAK       __attribute__((weak))
-
-#define kx_atomic_load_acq(ptr)       __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
-#define kx_atomic_load_rlx(ptr)       __atomic_load_n((ptr), __ATOMIC_RELAXED)
-#define kx_atomic_store_rel(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
-#define kx_atomic_add_fetch(ptr, val) __atomic_add_fetch((ptr), (val), __ATOMIC_ACQ_REL)
-#define kx_atomic_sub_fetch(ptr, val) __atomic_sub_fetch((ptr), (val), __ATOMIC_ACQ_REL)
-#define kx_atomic_cmpxchg(ptr, exp, des)                                                           \
-	__atomic_compare_exchange_n((ptr), (exp), (des), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)
+#include "common.h"
 
 #define KX_API_MAGIC  0x58454E52454B584BULL
 #define KX_BOOT_MAGIC 0x544F4F425F584B31ULL
@@ -234,30 +215,6 @@ struct kx_client {
 typedef struct kx_api *(*kx_hub_bootstrap_fn_t)(const struct kx_boot_blob *boot,
 	const struct kx_hub_alloc_desc *alloc, const char *first_client_name,
 	uint32_t *out_first_client_id, int32_t *out_err);
-
-static inline int kx_atomic_inc_not_zero(volatile int32_t *ptr) {
-	int32_t cur = kx_atomic_load_acq(ptr);
-	while (cur > 0) {
-		if (kx_atomic_cmpxchg(ptr, &cur, cur + 1))
-			return 1;
-	}
-	return 0;
-}
-
-static inline void kx_raw_spin_lock(kx_spinlock_t *l) {
-	uint32_t expected = 0;
-	while (!__atomic_compare_exchange_n(
-		&l->locked, &expected, 1, 1, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-		expected = 0;
-#if defined(__aarch64__)
-		__asm__ volatile("yield" ::: "memory");
-#endif
-	}
-}
-
-static inline void kx_raw_spin_unlock(kx_spinlock_t *l) {
-	__atomic_store_n(&l->locked, 0, __ATOMIC_RELEASE);
-}
 
 #endif
 

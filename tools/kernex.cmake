@@ -51,13 +51,14 @@ set(KERNEX_KERNEL_CFLAGS
 )
 
 function(kernex_add_ko target)
-    cmake_parse_arguments(KX "" "OUTPUT" "SOURCES;INCLUDES;DEFINES" ${ARGN})
+    cmake_parse_arguments(KX "NO_ALL" "OUTPUT" "SOURCES;INCLUDES;DEFINES" ${ARGN})
     if(NOT KX_SOURCES)
         message(FATAL_ERROR "kernex_add_ko(${target}): SOURCES is required")
     endif()
     if(NOT KX_OUTPUT)
         set(KX_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.ko")
     endif()
+    get_filename_component(_out_dir "${KX_OUTPUT}" DIRECTORY)
 
     set(_extra "")
     foreach(_inc IN LISTS KX_INCLUDES)
@@ -101,6 +102,7 @@ function(kernex_add_ko target)
 
     add_custom_command(
         OUTPUT "${KX_OUTPUT}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_out_dir}"
         COMMAND "${KERNEX_KLD}" -r -T "${KERNEX_KO_LDS}"
                 -u init_module -u cleanup_module -u __this_module
                 -o "${KX_OUTPUT}" ${_objs} "${KERNEX_KERNEL_LIB}"
@@ -110,7 +112,26 @@ function(kernex_add_ko target)
         VERBATIM
     )
 
-    add_custom_target(${target} ALL DEPENDS "${KX_OUTPUT}")
+    if(KX_NO_ALL)
+        add_custom_target(${target} DEPENDS "${KX_OUTPUT}")
+    else()
+        add_custom_target(${target} ALL DEPENDS "${KX_OUTPUT}")
+    endif()
+endfunction()
+
+function(kernex_pack_ko ko_path out_blob)
+    cmake_parse_arguments(KX "" "MOD_NAME" "" ${ARGN})
+    set(_name_arg "")
+    if(KX_MOD_NAME)
+        set(_name_arg --name "${KX_MOD_NAME}")
+    endif()
+    add_custom_command(
+        OUTPUT "${out_blob}"
+        COMMAND "${KERNEX_PYTHON3}" "${KERNEX_PACK_PY}"
+                --ko "${ko_path}" --objcopy "${KERNEX_KOBJCOPY}" --out "${out_blob}" ${_name_arg}
+        DEPENDS "${ko_path}" "${KERNEX_PACK_PY}"
+        VERBATIM
+    )
 endfunction()
 
 function(kernex_add_module target)
@@ -124,18 +145,11 @@ function(kernex_add_module target)
 
     kernex_add_ko(${target}_ko SOURCES ${KX_SOURCES} INCLUDES ${KX_INCLUDES} OUTPUT "${_ko}")
 
-    set(_name_arg "")
     if(KX_MOD_NAME)
-        set(_name_arg --name "${KX_MOD_NAME}")
+        kernex_pack_ko("${_ko}" "${_blob}" MOD_NAME "${KX_MOD_NAME}")
+    else()
+        kernex_pack_ko("${_ko}" "${_blob}")
     endif()
-
-    add_custom_command(
-        OUTPUT "${_blob}"
-        COMMAND "${KERNEX_PYTHON3}" "${KERNEX_PACK_PY}"
-                --ko "${_ko}" --objcopy "${KERNEX_KOBJCOPY}" --out "${_blob}" ${_name_arg}
-        DEPENDS "${_ko}" "${KERNEX_PACK_PY}"
-        VERBATIM
-    )
 
     add_executable(${target} ${KX_USER} "${_blob}")
     target_include_directories(${target} PRIVATE "${KERNEX_INCLUDE_DIR}" ${KX_USER_INCLUDES})
