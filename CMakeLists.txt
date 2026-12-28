@@ -86,11 +86,14 @@ endfunction()
 
 kx_compile(CORE_OBJS "${KCC}" core
     FLAGS ${CORE_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/core/internal.h
-    SRCS  src/core/base/btf.c src/core/base/ksym.c src/core/base/mmu.c src/core/base/util.c
+    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/core/core.h
+          ${S}/src/core/base/base.h ${S}/src/core/ctrl/ctrl.h
+          ${S}/src/core/hook/hook.h ${S}/src/core/hwbp/hwbp.h
+    SRCS  src/core/base/btf.c src/core/base/kern.c src/core/base/ksym.c
+          src/core/base/mmu.c src/core/base/util.c
           src/core/ctrl/client.c src/core/ctrl/entry.c src/core/ctrl/entry.S src/core/ctrl/rpc.c
-          src/core/hook/chain.c src/core/hook/reloc.c src/core/hook/tramp.S
-          src/core/hwbp/arbiter.c src/core/hwbp/regs.S src/core/hwbp/trap.c
+          src/core/hook/chain.c src/core/hook/patch.c src/core/hook/reloc.c src/core/hook/tramp.S
+          src/core/hwbp/regs.S src/core/hwbp/slot.c src/core/hwbp/step.c src/core/hwbp/trap.c
 )
 
 add_custom_command(
@@ -112,8 +115,8 @@ add_custom_command(
 
 kx_compile(SDK_PLAIN_OBJS "${KCC}" sdk
     FLAGS ${SDK_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/sdk/internal.h
-    SRCS  src/sdk/boot.c src/sdk/cfi.S src/sdk/stub.c
+    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/sdk/sdk.h
+    SRCS  src/sdk/boot.c src/sdk/call.c src/sdk/cfi.S src/sdk/stub.c
 )
 
 add_custom_command(
@@ -121,7 +124,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/obj/sdk"
     COMMAND "${KCC}" ${SDK_FLAGS} -fsanitize=kcfi -c "${S}/src/sdk/cfi.c" -o "${B}/obj/sdk/cfi_c.o"
     COMMAND "${PY}" "${S}/tools/check.py" --mode=cfi --elf "${B}/obj/sdk/cfi_c.o" --objdump "${KOBJDUMP}"
-    DEPENDS "${S}/src/sdk/cfi.c" "${S}/include/kernex.h" "${S}/src/core/proto.h" "${S}/src/sdk/internal.h" "${S}/tools/check.py"
+    DEPENDS "${S}/src/sdk/cfi.c" "${S}/include/kernex.h" "${S}/src/core/proto.h" "${S}/src/sdk/sdk.h" "${S}/tools/check.py"
     VERBATIM
 )
 
@@ -145,9 +148,9 @@ add_custom_command(
 
 kx_compile(CORTEX_OBJS "${UCC}" user
     FLAGS ${CORTEX_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/user/internal.h
-    SRCS  src/user/clone.c src/user/gz.c src/user/ksym.c
-          src/user/load.c src/user/run.c src/user/stat.c
+    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/user/user.h
+    SRCS  src/user/donor.c src/user/gzip.c src/user/ksym.c
+          src/user/load.c src/user/patch.c src/user/run.c src/user/stat.c
 )
 
 add_custom_command(

@@ -1,60 +1,59 @@
 OUTPUT_FORMAT("elf64-littleaarch64")
 OUTPUT_ARCH(aarch64)
 
-SECTIONS
-{
-    .plt : ALIGN(16) {
-        KEEP(*(.plt))
-    }
+SECTIONS {
+	.plt : ALIGN(16) {
+		KEEP(*(.plt))
+	}
 
-    .init.plt : {
-        KEEP(*(.init.plt))
-    }
+	.init.plt : {
+		KEEP(*(.init.plt))
+	}
 
-    .text.ftrace_trampoline : {
-        KEEP(*(.text.ftrace_trampoline))
-    }
+	.text.ftrace_trampoline : {
+		KEEP(*(.text.ftrace_trampoline))
+	}
 
-    .text : {
-        *(.text.kx_cfi_entry)
-        *(.text .text.*)
-    }
+	.text : {
+		*(.text.kx_cfi_entry)
+		*(.text .text.*)
+	}
 
-    .rodata : ALIGN(16) {
-        *(.rodata .rodata.*)
-    }
+	.rodata : ALIGN(16) {
+		*(.rodata .rodata.*)
+	}
 
-    .data : ALIGN(16) {
-        *(.data .data.*)
-    }
+	.data : ALIGN(16) {
+		*(.data .data.*)
+	}
 
-    .kx_boot : ALIGN(8) {
-        KEEP(*(.kx_boot))
-    }
+	.kx_boot : ALIGN(8) {
+		KEEP(*(.kx_boot))
+	}
 
-    .kx_cfi_alt : ALIGN(8) {
-        KEEP(*(.kx_cfi_alt))
-    }
+	.kx_cfi_alt : ALIGN(8) {
+		KEEP(*(.kx_cfi_alt))
+	}
 
-    .modinfo : ALIGN(1) {
-        KEEP(*(.modinfo))
-    }
+	.modinfo : ALIGN(1) {
+		KEEP(*(.modinfo))
+	}
 
-    __versions : ALIGN(8) {
-        KEEP(*(__versions))
-    }
+	__versions : ALIGN(8) {
+		KEEP(*(__versions))
+	}
 
-    .gnu.linkonce.this_module : ALIGN(64) {
-        KEEP(*(.gnu.linkonce.this_module))
-    }
+	.gnu.linkonce.this_module : ALIGN(64) {
+		KEEP(*(.gnu.linkonce.this_module))
+	}
 
-    .bss : ALIGN(16) {
-        *(.bss .bss.*)
-        *(COMMON)
-    }
+	.bss : ALIGN(16) {
+		*(.bss .bss.*)
+		*(COMMON)
+	}
 
-    /DISCARD/ : {
-        *(.eh_frame*)
-        *(.comment)
-    }
+	/DISCARD/ : {
+		*(.eh_frame*)
+		*(.comment)
+	}
 }
