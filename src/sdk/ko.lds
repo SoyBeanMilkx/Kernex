@@ -3,6 +3,18 @@ OUTPUT_ARCH(aarch64)
 
 SECTIONS
 {
+    .plt : ALIGN(16) {
+        KEEP(*(.plt))
+    }
+
+    .init.plt : {
+        KEEP(*(.init.plt))
+    }
+
+    .text.ftrace_trampoline : {
+        KEEP(*(.text.ftrace_trampoline))
+    }
+
     .text : {
         *(.text.kx_cfi_entry)
         *(.text .text.*)

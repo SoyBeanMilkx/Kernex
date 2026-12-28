@@ -58,6 +58,7 @@ KX_EXIT(rpc_exit);
 #else
 
 #include <stdio.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static int rpc_app_main(int argc, char **argv)
@@ -65,9 +66,9 @@ static int rpc_app_main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    pid_t pid = getpid();
-    (void)getpid();
-    (void)getpid();
+    pid_t pid = (pid_t)syscall(__NR_getpid);
+    (void)syscall(__NR_getpid);
+    (void)syscall(__NR_getpid);
 
     int64_t hits = kx_rpc_call(DEMO_RPC_PING, 0, 0, 0, 0);
     if (hits < 0) {

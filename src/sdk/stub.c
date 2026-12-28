@@ -40,3 +40,14 @@ struct kx_this_module_template __this_module
 };
 
 void *__kx_force_modlayout_ref KX_USED KX_SECTION(".data") = (void *)module_layout;
+
+__asm__(
+    ".section .plt, \"ax\", @progbits\n"
+    ".balign 16\n"
+    ".byte 0\n"
+    ".section .init.plt, \"ax\", @progbits\n"
+    ".byte 0\n"
+    ".section .text.ftrace_trampoline, \"ax\", @progbits\n"
+    ".byte 0\n"
+    ".previous\n"
+);

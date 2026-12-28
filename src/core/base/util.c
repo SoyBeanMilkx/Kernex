@@ -554,7 +554,9 @@ void kx_kutil_log(uint32_t level, const char *fmt, ...)
     uint64_t a1 = __builtin_va_arg(ap, uint64_t);
     uint64_t a2 = __builtin_va_arg(ap, uint64_t);
     uint64_t a3 = __builtin_va_arg(ap, uint64_t);
+    uint64_t a4 = __builtin_va_arg(ap, uint64_t);
+    uint64_t a5 = __builtin_va_arg(ap, uint64_t);
     __builtin_va_end(ap);
-    g_kx_hub.ksyms.printk(fmt, a0, a1, a2, a3);
+    g_kx_hub.ksyms.printk(fmt, a0, a1, a2, a3, a4, a5);
 #endif
 }

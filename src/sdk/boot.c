@@ -9,6 +9,8 @@ typedef void     (*sdk_execmem_free_t)(void *addr);
 typedef int      (*sdk_set_mem_t)(uint64_t addr, int numpages);
 typedef void     (*sdk_sync_rcu_t)(void);
 typedef int      (*sdk_on_each_cpu_t)(void (*fn)(void *), void *info, int wait);
+typedef void     (*sdk_on_each_cpu_cond_t)(void *cond, void (*fn)(void *), void *info, int wait, const void *mask);
+typedef void     (*sdk_smp_call_fn_t)(void (*fn)(void *), void *info, int wait);
 typedef int      (*sdk_task_work_add_t)(void *task, struct callback_head *work, int notify);
 typedef int      (*sdk_uprobe_reg_t)(void *inode, int64_t offset, void *uc);
 typedef void     (*sdk_uprobe_unreg_t)(void *inode, int64_t offset, void *uc);
@@ -187,12 +189,27 @@ int32_t kx_on_each_cpu(kx_smp_call_fn_t fn, void *udata, int wait)
     if (!fn || !g_self_client.api)
         return -KX_EINVAL;
 
-    sdk_on_each_cpu_t kfn = (sdk_on_each_cpu_t)(uintptr_t)g_self_client.api->lookup("on_each_cpu");
-    if (!kfn)
-        return -KX_ENOSYS;
-
     struct kx_smp_ctx ctx = { .fn = fn, .udata = udata };
-    return (int32_t)kfn(kx_cfi_smp_tramp, &ctx, wait ? 1 : 0);
+
+    sdk_on_each_cpu_t kfn = (sdk_on_each_cpu_t)(uintptr_t)g_self_client.api->lookup("on_each_cpu");
+    if (kfn)
+        return (int32_t)kfn(kx_cfi_smp_tramp, &ctx, wait ? 1 : 0);
+
+    sdk_on_each_cpu_cond_t cfn = (sdk_on_each_cpu_cond_t)(uintptr_t)g_self_client.api->lookup("on_each_cpu_cond_mask");
+    uint64_t online_mask = g_self_client.api->lookup("__cpu_online_mask");
+    if (cfn && online_mask) {
+        cfn(NULL, kx_cfi_smp_tramp, &ctx, wait ? 1 : 0, (const void *)(uintptr_t)online_mask);
+        return KX_OK;
+    }
+
+    sdk_smp_call_fn_t sfn = (sdk_smp_call_fn_t)(uintptr_t)g_self_client.api->lookup("smp_call_function");
+    if (sfn) {
+        sfn(kx_cfi_smp_tramp, &ctx, wait ? 1 : 0);
+        kx_cfi_smp_dispatch(&ctx);
+        return KX_OK;
+    }
+
+    return -KX_ENOSYS;
 }
 
 int32_t kx_task_work_add(void *task_struct_ptr, kx_task_work_fn_t fn,

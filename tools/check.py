@@ -138,7 +138,7 @@ def check_ko(ko_path, readelf):
         if m.group(1) == ".rodata" and "W" in m.group(2):
             errors.append(f".rodata section has forbidden W flag ({m.group(2)}) in {ko_path}")
 
-    required_secs = {".text", ".kx_boot", ".kx_cfi_alt", ".modinfo", "__versions", ".gnu.linkonce.this_module"}
+    required_secs = {".plt", ".init.plt", ".text.ftrace_trampoline", ".text", ".kx_boot", ".kx_cfi_alt", ".modinfo", "__versions", ".gnu.linkonce.this_module"}
     missing_secs = sorted(required_secs - present_secs)
     if missing_secs:
         errors.append(f"Missing required Kernex .ko sections in {ko_path}: {', '.join(missing_secs)}")
