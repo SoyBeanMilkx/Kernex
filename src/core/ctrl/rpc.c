@@ -72,17 +72,24 @@ int64_t kx_rpc_dispatch_prctl(uint64_t option, uint64_t arg2, uint64_t arg3, uin
 		return (rc == 0) ? KX_OK : rc;
 	}
 
+	kx_rpc_handler_t fn = NULL;
+	void *ctx = NULL;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_rpc.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_RPC_HANDLERS; i++) {
-		if (kx_atomic_load_acq(&g_rpc.entries[i].active) &&
+		if (kx_atomic_load_rlx(&g_rpc.entries[i].active) &&
 			g_rpc.entries[i].option_magic == opt32) {
-			kx_rpc_handler_t fn = g_rpc.entries[i].handler;
-			void *ctx = g_rpc.entries[i].ctx;
-			if (fn) {
-				if (out_handled)
-					*out_handled = 1;
-				return fn(arg2, arg3, arg4, arg5, ctx);
-			}
+			fn = g_rpc.entries[i].handler;
+			ctx = g_rpc.entries[i].ctx;
+			break;
 		}
+	}
+	kx_spin_unlock_irqrestore_impl(&g_rpc.lock, irq);
+
+	if (fn) {
+		if (out_handled)
+			*out_handled = 1;
+		return fn(arg2, arg3, arg4, arg5, ctx);
 	}
 
 	return 0;
@@ -217,17 +224,23 @@ uint32_t kx_rpc_reclaim_client(uint32_t client_id) {
 
 uint32_t kx_rpc_count_total(void) {
 	uint32_t cnt = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_rpc.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_RPC_HANDLERS; i++)
-		if (kx_atomic_load_acq(&g_rpc.entries[i].active))
+		if (kx_atomic_load_rlx(&g_rpc.entries[i].active))
 			cnt++;
+	kx_spin_unlock_irqrestore_impl(&g_rpc.lock, irq);
 	return cnt;
 }
 
 uint32_t kx_rpc_count_client(uint32_t client_id) {
 	uint32_t cnt = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_rpc.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_RPC_HANDLERS; i++)
-		if (kx_atomic_load_acq(&g_rpc.entries[i].active) &&
+		if (kx_atomic_load_rlx(&g_rpc.entries[i].active) &&
 			g_rpc.entries[i].client_id == client_id)
 			cnt++;
+	kx_spin_unlock_irqrestore_impl(&g_rpc.lock, irq);
 	return cnt;
 }

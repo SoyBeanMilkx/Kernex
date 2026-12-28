@@ -78,25 +78,25 @@ struct kx_hwbp_hook_handles {
 
 extern struct kx_hwbp_mgr g_hwbp;
 
+void kx_dbg_probe_caps_local(uint32_t *out_brps, uint32_t *out_wrps);
+void kx_dbg_write_brp(uint32_t idx, uint64_t bvr, uint64_t bcr);
+void kx_dbg_write_wrp(uint32_t idx, uint64_t wvr, uint64_t wcr);
+uint64_t kx_dbg_read_mdscr(void);
+void kx_dbg_write_mdscr(uint64_t val);
+
+void kx_hwbp_on_switch_to(
+	uint64_t next_mm, int32_t next_tgid, int32_t next_tid, struct kx_pt_regs *next_regs);
+int32_t kx_hwbp_on_breakpoint(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
+int32_t kx_hwbp_on_watchpoint(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
+int32_t kx_hwbp_on_single_step(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
+int32_t kx_hwbp_install_hooks(void);
+void kx_hwbp_remove_hooks(void);
+
 int kx_hwbp_task_matches(uint64_t target_mm, int32_t target_tgid, int32_t target_tid,
 	uint32_t flags, uint64_t cur_mm, int32_t cur_tgid, int32_t cur_tid);
 int32_t kx_hwbp_ensure_lazy_locked(int *out_need_install);
 void kx_hwbp_maybe_activate(int need_install);
 void kx_hwbp_maybe_deactivate(int need_remove);
-
-#ifdef KX_HOST_TEST
-struct kx_test_dbg_state {
-	uint32_t brp_caps;
-	uint32_t wrp_caps;
-	uint64_t bvr[KX_MAX_HWBP_BRP];
-	uint64_t bcr[KX_MAX_HWBP_BRP];
-	uint64_t wvr[KX_MAX_HWBP_WRP];
-	uint64_t wcr[KX_MAX_HWBP_WRP];
-	uint64_t mdscr;
-	uint32_t hooks_install_calls;
-	uint32_t hooks_remove_calls;
-};
-#endif
 
 #if !defined(KX_HOST_TEST)
 #pragma GCC visibility pop

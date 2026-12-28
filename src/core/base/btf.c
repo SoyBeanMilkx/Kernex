@@ -33,8 +33,8 @@ static int32_t btf_type_extra_size(const struct btf_type *t, uint32_t *out_extra
 	case BTF_KIND_CONST:
 	case BTF_KIND_RESTRICT:
 	case BTF_KIND_FUNC:
-	case BTF_KIND_FLOAT:
-	case BTF_KIND_TYPE_TAG:
+	case BTF_KIND_FLOAT:    /* Linux 5.13+ */
+	case BTF_KIND_TYPE_TAG: /* Linux 5.17+ */
 		extra = 0;
 		break;
 	case BTF_KIND_ARRAY:
@@ -56,10 +56,10 @@ static int32_t btf_type_extra_size(const struct btf_type *t, uint32_t *out_extra
 	case BTF_KIND_DATASEC:
 		extra = (uint64_t)vlen * sizeof(struct btf_var_secinfo);
 		break;
-	case BTF_KIND_DECL_TAG:
+	case BTF_KIND_DECL_TAG: /* Linux 5.16+ */
 		extra = sizeof(struct btf_decl_tag);
 		break;
-	case BTF_KIND_ENUM64:
+	case BTF_KIND_ENUM64: /* Linux 6.0+ */
 		extra = (uint64_t)vlen * sizeof(struct btf_enum64);
 		break;
 	default:

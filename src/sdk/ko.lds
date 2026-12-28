@@ -2,6 +2,12 @@ OUTPUT_FORMAT("elf64-littleaarch64")
 OUTPUT_ARCH(aarch64)
 
 SECTIONS {
+	/* Linux 5.10-5.15 LTO-CFI: __cfi_check must be page-aligned */
+	.text.__cfi_check : ALIGN(4096) {
+		KEEP(*(.text.__cfi_check))
+	}
+
+	/* ARM64 CONFIG_ARM64_MODULE_PLTS / CONFIG_DYNAMIC_FTRACE_WITH_REGS slots */
 	.plt : ALIGN(16) {
 		KEEP(*(.plt))
 	}

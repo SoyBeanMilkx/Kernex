@@ -2,14 +2,6 @@
 
 static struct kx_pgtable_info g_pginfo;
 
-#ifdef KX_HOST_TEST
-static kx_test_p2v_fn_t g_test_p2v_hook = NULL;
-
-void kx_test_set_pgtable_p2v(kx_test_p2v_fn_t fn) {
-	g_test_p2v_hook = fn;
-}
-#endif
-
 static uint32_t decode_tg0_shift(uint64_t tcr) {
 	uint32_t tg0 = (uint32_t)((tcr >> 14) & 3U);
 	switch (tg0) {
@@ -178,15 +170,13 @@ uint64_t kx_virt_to_phys_impl(uint64_t va) {
 	return 0;
 }
 
+#ifndef KX_HOST_TEST
 uint64_t kx_phys_to_virt_impl(uint64_t pa) {
-#ifdef KX_HOST_TEST
-	if (g_test_p2v_hook)
-		return g_test_p2v_hook(pa);
-#endif
 	if (pa < g_pginfo.phys_offset)
 		return 0;
 	return (pa - g_pginfo.phys_offset) + g_pginfo.page_offset;
 }
+#endif
 
 int32_t kx_pgtable_entry_impl(uint64_t pgd_virt, uint64_t va, struct kx_pte_result *out) {
 	if (!pgd_virt || !out)

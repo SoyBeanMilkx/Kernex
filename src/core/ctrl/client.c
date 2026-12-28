@@ -156,9 +156,12 @@ void kx_hub_fill_discover_reply(struct kx_discover_reply *out) {
 	out->btf_ready = (uint32_t)kx_btf_available_impl();
 
 	uint32_t c_cnt = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_clients.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_CLIENTS; i++)
 		if (g_clients.clients[i].active)
 			c_cnt++;
+	kx_spin_unlock_irqrestore_impl(&g_clients.lock, irq);
 	out->client_count = c_cnt;
 
 	uint32_t brp_tot = 0, wrp_tot = 0;

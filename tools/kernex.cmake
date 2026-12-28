@@ -72,11 +72,19 @@ function(kernex_add_ko target)
         get_filename_component(_abs "${_src}" ABSOLUTE)
         get_filename_component(_stem "${_src}" NAME_WE)
         set(_obj "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs/${_stem}.o")
+        set(_dep_args "")
+        set(_dep_opt "")
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.20" OR CMAKE_GENERATOR MATCHES "Ninja")
+            set(_dep "${_obj}.d")
+            set(_dep_args -MMD -MF "${_dep}")
+            set(_dep_opt DEPFILE "${_dep}")
+        endif()
         add_custom_command(
             OUTPUT "${_obj}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${target}_objs"
-            COMMAND "${KERNEX_KCC}" ${KERNEX_KERNEL_CFLAGS} ${_extra} -c "${_abs}" -o "${_obj}"
-            DEPENDS "${_abs}"
+            COMMAND "${KERNEX_KCC}" ${KERNEX_KERNEL_CFLAGS} ${_extra} ${_dep_args} -c "${_abs}" -o "${_obj}"
+            DEPENDS "${_abs}" "${KERNEX_INCLUDE_DIR}/kernex.h"
+            ${_dep_opt}
             VERBATIM
         )
         list(APPEND _objs "${_obj}")

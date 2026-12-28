@@ -1,6 +1,6 @@
 #include "ctrl.h"
 
-_Static_assert(sizeof(struct kx_hub_hdr) == 48, "kx_hub_hdr size mismatch");
+_Static_assert(sizeof(struct kx_hub_hdr) == KX_HUB_HDR_SIZE, "kx_hub_hdr size mismatch");
 
 struct kx_hub_state g_kx_hub;
 
@@ -74,115 +74,6 @@ static void populate_api_vtable(void) {
 	a->log = kx_kutil_log;
 }
 
-static void resolve_kernel_symbols(const struct kx_boot_blob *boot) {
-	struct kx_ksyms *k = &g_kx_hub.ksyms;
-
-	k->kallsyms_lookup_name = (kfn_kallsyms_lookup_t)(uintptr_t)boot->kallsyms_lookup_name;
-	k->kallsyms_on_each_symbol =
-		(kfn_kallsyms_on_each_t)(uintptr_t)boot->kallsyms_on_each_symbol;
-	k->prctl_addr = boot->prctl_addr;
-	k->module_alloc = (kfn_module_alloc_t)(uintptr_t)boot->module_alloc_addr;
-	k->execmem_alloc = (kfn_execmem_alloc_t)(uintptr_t)boot->execmem_alloc_addr;
-	k->vfree = (kfn_vfree_t)(uintptr_t)boot->vfree_addr;
-	k->execmem_free = (kfn_execmem_free_t)(uintptr_t)boot->execmem_free_addr;
-	k->set_memory_x = (kfn_set_memory_t)(uintptr_t)boot->set_memory_x_addr;
-	k->set_memory_ro = (kfn_set_memory_t)(uintptr_t)boot->set_memory_ro_addr;
-	k->set_memory_rw = (kfn_set_memory_t)(uintptr_t)boot->set_memory_rw_addr;
-	k->aarch64_insn_patch_text =
-		(kfn_aarch64_patch_text_t)(uintptr_t)boot->aarch64_insn_patch_text_addr;
-	k->aarch64_insn_patch_text_nosync =
-		(kfn_aarch64_patch_nosync_t)(uintptr_t)boot->aarch64_insn_patch_text_nosync_addr;
-	k->synchronize_rcu = (kfn_synchronize_rcu_t)(uintptr_t)boot->synchronize_rcu_addr;
-	k->start_btf = boot->start_btf_addr;
-	k->stop_btf = boot->stop_btf_addr;
-	k->breakpoint_handler_addr = boot->breakpoint_handler_addr;
-	k->watchpoint_handler_addr = boot->watchpoint_handler_addr;
-	k->single_step_handler_addr = boot->single_step_handler_addr;
-	k->hw_bp_switch_addr = boot->hw_bp_switch_addr;
-	k->schedule_tail_addr = boot->schedule_tail_addr;
-
-	if (k->kallsyms_lookup_name) {
-		if (!k->prctl_addr) {
-			k->prctl_addr = kx_kallsyms_lookup("__arm64_sys_prctl");
-			if (!k->prctl_addr)
-				k->prctl_addr = kx_kallsyms_lookup("sys_prctl");
-		}
-		if (!k->module_alloc)
-			k->module_alloc =
-				(kfn_module_alloc_t)(uintptr_t)kx_kallsyms_lookup("module_alloc");
-		if (!k->execmem_alloc)
-			k->execmem_alloc =
-				(kfn_execmem_alloc_t)(uintptr_t)kx_kallsyms_lookup("execmem_alloc");
-		if (!k->vfree)
-			k->vfree = (kfn_vfree_t)(uintptr_t)kx_kallsyms_lookup("vfree");
-		if (!k->execmem_free)
-			k->execmem_free =
-				(kfn_execmem_free_t)(uintptr_t)kx_kallsyms_lookup("execmem_free");
-		if (!k->set_memory_x)
-			k->set_memory_x =
-				(kfn_set_memory_t)(uintptr_t)kx_kallsyms_lookup("set_memory_x");
-		if (!k->set_memory_ro)
-			k->set_memory_ro =
-				(kfn_set_memory_t)(uintptr_t)kx_kallsyms_lookup("set_memory_ro");
-		if (!k->set_memory_rw)
-			k->set_memory_rw =
-				(kfn_set_memory_t)(uintptr_t)kx_kallsyms_lookup("set_memory_rw");
-		if (!k->aarch64_insn_patch_text)
-			k->aarch64_insn_patch_text =
-				(kfn_aarch64_patch_text_t)(uintptr_t)kx_kallsyms_lookup(
-					"aarch64_insn_patch_text");
-		if (!k->aarch64_insn_patch_text_nosync)
-			k->aarch64_insn_patch_text_nosync =
-				(kfn_aarch64_patch_nosync_t)(uintptr_t)kx_kallsyms_lookup(
-					"aarch64_insn_patch_text_nosync");
-		k->kallsyms_lookup_size_offset =
-			(kfn_kallsyms_size_off_t)(uintptr_t)kx_kallsyms_lookup(
-				"kallsyms_lookup_size_offset");
-		k->msleep = (kfn_msleep_t)(uintptr_t)kx_kallsyms_lookup("msleep");
-		if (!k->synchronize_rcu)
-			k->synchronize_rcu = (kfn_synchronize_rcu_t)(uintptr_t)kx_kallsyms_lookup(
-				"synchronize_rcu");
-
-		if (!k->start_btf)
-			k->start_btf = kx_kallsyms_lookup("__start_BTF");
-		if (!k->stop_btf)
-			k->stop_btf = kx_kallsyms_lookup("__stop_BTF");
-
-		uint64_t km = kx_kallsyms_lookup("__kmalloc_noprof");
-		if (!km)
-			km = kx_kallsyms_lookup("__kmalloc");
-		k->kmalloc = (kfn_kmalloc_t)(uintptr_t)km;
-		k->kfree = (kfn_kfree_t)(uintptr_t)kx_kallsyms_lookup("kfree");
-
-		uint64_t vm = kx_kallsyms_lookup("vmalloc_noprof");
-		if (!vm)
-			vm = kx_kallsyms_lookup("vmalloc");
-		k->vmalloc = (kfn_vmalloc_t)(uintptr_t)vm;
-
-		k->raw_copy_from_user = (kfn_copy_from_user_t)(uintptr_t)kx_kallsyms_lookup(
-			"__arch_copy_from_user");
-		k->raw_copy_to_user =
-			(kfn_copy_to_user_t)(uintptr_t)kx_kallsyms_lookup("__arch_copy_to_user");
-		k->copy_from_user_nofault =
-			(kfn_copy_from_user_nofault_t)(uintptr_t)kx_kallsyms_lookup(
-				"copy_from_user_nofault");
-		if (!k->copy_from_user_nofault)
-			k->copy_from_user_nofault =
-				(kfn_copy_from_user_nofault_t)(uintptr_t)kx_kallsyms_lookup(
-					"probe_user_read");
-
-		k->ktime_get_ns = (kfn_ktime_get_ns_t)(uintptr_t)kx_kallsyms_lookup("ktime_get_ns");
-
-		uint64_t pk = kx_kallsyms_lookup("_printk");
-		if (!pk)
-			pk = kx_kallsyms_lookup("printk");
-		k->printk = (kfn_printk_t)(uintptr_t)pk;
-
-		k->memstart_addr_sym = kx_kallsyms_lookup("memstart_addr");
-		k->kimage_voffset_sym = kx_kallsyms_lookup("kimage_voffset");
-	}
-}
-
 void kx_hub_teardown_all(void) {
 	kx_hwbp_subsystem_fini();
 	kx_rpc_subsystem_fini();
@@ -205,7 +96,7 @@ struct kx_api *kx_hub_bootstrap(const struct kx_boot_blob *boot,
 	g_kx_hub.page_size = boot->page_size ? boot->page_size : 4096U;
 	g_kx_hub.session_token = kx_generate_token(alloc->base ^ boot->kallsyms_lookup_name);
 
-	resolve_kernel_symbols(boot);
+	kx_kabi_resolve_syms(boot);
 
 	if (g_kx_hub.ksyms.start_btf && g_kx_hub.ksyms.stop_btf &&
 		g_kx_hub.ksyms.stop_btf > g_kx_hub.ksyms.start_btf &&
@@ -214,7 +105,7 @@ struct kx_api *kx_hub_bootstrap(const struct kx_boot_blob *boot,
 			g_kx_hub.ksyms.stop_btf - g_kx_hub.ksyms.start_btf);
 	}
 
-	kx_kutil_init_offsets();
+	kx_kabi_init_offsets();
 
 	kx_pgtable_init();
 

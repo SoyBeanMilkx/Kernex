@@ -7,149 +7,78 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static int elf_sec_in_bounds(const struct elf_view *v, const kx_elf64_shdr_t *sh) {
-	if (sh->sh_type == KX_SHT_NOBITS)
-		return 1;
-	if (sh->sh_offset > v->len || sh->sh_size > v->len - sh->sh_offset)
-		return 0;
-	return 1;
-}
-
-int kx_elf_view_init(const uint8_t *buf, size_t len, struct elf_view *v) {
-	memset(v, 0, sizeof(*v));
-	v->symtab_idx = -1;
-
-	if (!buf || len < sizeof(kx_elf64_ehdr_t))
-		return -EINVAL;
-
-	const kx_elf64_ehdr_t *eh = (const kx_elf64_ehdr_t *)buf;
-	if (eh->e_ident[0] != 0x7f || eh->e_ident[1] != 'E' || eh->e_ident[2] != 'L' ||
-		eh->e_ident[3] != 'F')
-		return -ENOEXEC;
-	if (eh->e_ident[4] != KX_ELFCLASS64 || eh->e_ident[5] != KX_ELFDATA2LSB)
-		return -ENOEXEC;
-	if (eh->e_type != KX_ET_REL || eh->e_machine != KX_EM_AARCH64)
-		return -ENOEXEC;
-	if (eh->e_shentsize != sizeof(kx_elf64_shdr_t) || eh->e_shnum == 0)
-		return -ENOEXEC;
-	if (eh->e_shoff > len ||
-		(uint64_t)eh->e_shnum * sizeof(kx_elf64_shdr_t) > len - eh->e_shoff)
-		return -ENOEXEC;
-	if (eh->e_shstrndx >= eh->e_shnum)
-		return -ENOEXEC;
-
-	v->buf = buf;
-	v->len = len;
-	v->eh = eh;
-	v->shdrs = (const kx_elf64_shdr_t *)(buf + eh->e_shoff);
-
-	const kx_elf64_shdr_t *shstr = &v->shdrs[eh->e_shstrndx];
-	if (!elf_sec_in_bounds(v, shstr) || shstr->sh_size == 0)
-		return -ENOEXEC;
-	v->shstrtab = (const char *)(buf + shstr->sh_offset);
-	v->shstrtab_len = (size_t)shstr->sh_size;
-
-	for (uint16_t i = 0; i < eh->e_shnum; i++) {
-		if (!elf_sec_in_bounds(v, &v->shdrs[i]))
-			return -ENOEXEC;
-		if (v->shdrs[i].sh_type == KX_SHT_SYMTAB) {
-			v->symtab_idx = (int)i;
-			v->syms = (const kx_elf64_sym_t *)(buf + v->shdrs[i].sh_offset);
-			v->nsyms = (size_t)(v->shdrs[i].sh_size / sizeof(kx_elf64_sym_t));
-			if (v->shdrs[i].sh_link < eh->e_shnum) {
-				const kx_elf64_shdr_t *st = &v->shdrs[v->shdrs[i].sh_link];
-				if (elf_sec_in_bounds(v, st)) {
-					v->strtab = (const char *)(buf + st->sh_offset);
-					v->strtab_len = (size_t)st->sh_size;
-				}
-			}
-		}
-	}
-
-	return 0;
-}
-
-static const char *elf_sec_name(const struct elf_view *v, uint16_t idx) {
-	if (idx >= v->eh->e_shnum)
-		return NULL;
-	uint32_t off = v->shdrs[idx].sh_name;
-	if (off >= v->shstrtab_len)
-		return NULL;
-	return v->shstrtab + off;
-}
-
-int kx_elf_find_sec(const struct elf_view *v, const char *name) {
-	for (uint16_t i = 0; i < v->eh->e_shnum; i++) {
-		const char *sn = elf_sec_name(v, i);
-		if (sn && strcmp(sn, name) == 0)
-			return (int)i;
-	}
-	return -1;
-}
-
-int kx_elf_find_rela_for_sec(const struct elf_view *v, int target_sec_idx) {
-	if (target_sec_idx < 0)
-		return -1;
-	for (uint16_t i = 0; i < v->eh->e_shnum; i++) {
-		if (v->shdrs[i].sh_type == KX_SHT_RELA &&
-			(int)v->shdrs[i].sh_info == target_sec_idx)
-			return (int)i;
-	}
-	return -1;
-}
-
-const char *kx_elf_sym_name(const struct elf_view *v, uint32_t sym_idx) {
-	if (!v->syms || !v->strtab || sym_idx >= v->nsyms)
-		return NULL;
-	uint32_t off = v->syms[sym_idx].st_name;
-	if (off >= v->strtab_len)
-		return NULL;
-	return v->strtab + off;
-}
-
-const char *kx_modinfo_find(const uint8_t *sec, size_t len, const char *key_eq,
-	size_t *out_entry_off, size_t *out_entry_len) {
-	size_t klen = strlen(key_eq);
-	size_t pos = 0;
-	while (pos < len) {
-		if (sec[pos] == '\0') {
-			pos++;
-			continue;
-		}
-		size_t end = pos;
-		while (end < len && sec[end] != '\0')
-			end++;
-		size_t slen = end - pos;
-		if (slen >= klen && memcmp(sec + pos, key_eq, klen) == 0) {
-			if (out_entry_off)
-				*out_entry_off = pos;
-			if (out_entry_len)
-				*out_entry_len = slen;
-			return (const char *)(sec + pos + klen);
-		}
-		pos = end + 1;
-	}
-	return NULL;
-}
-
-int kx_read_u32_le(const uint8_t *p, uint32_t *out) {
-	*out = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-	       ((uint32_t)p[3] << 24);
-	return 0;
-}
-
-void kx_write_u32_le(uint8_t *p, uint32_t val) {
-	p[0] = (uint8_t)(val & 0xffU);
-	p[1] = (uint8_t)((val >> 8) & 0xffU);
-	p[2] = (uint8_t)((val >> 16) & 0xffU);
-	p[3] = (uint8_t)((val >> 24) & 0xffU);
-}
-
 static int is_probable_kcfi_word(uint32_t w) {
 	if (w == 0U || w == 0xd503201fU || w == 0xd65f03c0U || w == 0xd503233fU ||
 		w == 0xd503237fU || (w & 0xffffff3fU) == 0xd503241fU)
 		return 0;
 	return 1;
+}
+
+static int read_sym_kcfi_preamble(
+	const struct kx_elf_view *v, uint32_t sym_idx, uint32_t *out_word) {
+	if (!v->syms || sym_idx >= v->nsyms)
+		return 0;
+	const kx_elf64_sym_t *sym = &v->syms[sym_idx];
+	if (sym->st_shndx >= v->eh->e_shnum || sym->st_value < 4ULL)
+		return 0;
+	const kx_elf64_shdr_t *sh = &v->shdrs[sym->st_shndx];
+	if (sh->sh_type == KX_SHT_NOBITS || sym->st_value > sh->sh_size)
+		return 0;
+	kx_read_u32_le(v->buf + sh->sh_offset + sym->st_value - 4ULL, out_word);
+	return 1;
+}
+
+static int has_defined_sym(const struct kx_elf_view *v, const char *name) {
+	if (!v->syms)
+		return 0;
+	for (size_t i = 0; i < v->nsyms; i++) {
+		if (v->syms[i].st_shndx == KX_SHN_UNDEF)
+			continue;
+		const char *sname = kx_elf_sym_name(v, (uint32_t)i);
+		if (sname && strcmp(sname, name) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+static void detect_donor_cfi_mode(const struct kx_elf_view *v, uint32_t init_sym_idx, int has_exit,
+	uint32_t exit_sym_idx, struct kx_donor_info *out) {
+	/* Linux 5.10-5.15 LTO-CFI: __cfi_check referenced by this_module */
+	if (out->has_cfi_check) {
+		out->cfi_mode = KX_DONOR_CFI_LTO;
+		return;
+	}
+
+	/* Linux 5.10-5.15 LTO-CFI: kernel/module.c:cfi_init resolves __cfi_check via
+	 * .symtab */
+	int has_cfi_check_sym = has_defined_sym(v, "__cfi_check");
+
+	uint32_t init_pre = 0;
+	if (!read_sym_kcfi_preamble(v, init_sym_idx, &init_pre)) {
+		out->cfi_mode = has_cfi_check_sym ? KX_DONOR_CFI_LTO : KX_DONOR_CFI_NONE;
+		return;
+	}
+	out->donor_init_kcfi_hash = init_pre;
+	if (has_exit)
+		read_sym_kcfi_preamble(v, exit_sym_idx, &out->donor_exit_kcfi_hash);
+
+	if (init_pre == KCFI_INIT_DEFAULT) {
+		/* Linux 6.1+: default Clang KCFI */
+		out->cfi_mode = KX_DONOR_CFI_KCFI_DEFAULT;
+	} else if (init_pre == KCFI_INIT_NORM_INT) {
+		/* Linux 6.6+/6.12: CONFIG_CFI_ICALL_NORMALIZE_INTEGERS */
+		out->cfi_mode = KX_DONOR_CFI_KCFI_NORM_INT;
+	} else if (has_cfi_check_sym) {
+		/* Linux 5.10-5.15 LTO-CFI (.symtab __cfi_check without known KCFI preamble)
+		 */
+		out->cfi_mode = KX_DONOR_CFI_LTO;
+	} else if (is_probable_kcfi_word(init_pre) &&
+		   (!has_exit || is_probable_kcfi_word(out->donor_exit_kcfi_hash))) {
+		/* Custom/non-standard KCFI hash */
+		out->cfi_mode = KX_DONOR_CFI_KCFI_CUSTOM;
+	} else {
+		out->cfi_mode = KX_DONOR_CFI_NONE;
+	}
 }
 
 int kx_donor_parse_buf(const uint8_t *buf, size_t len, struct kx_donor_info *out) {
@@ -158,7 +87,7 @@ int kx_donor_parse_buf(const uint8_t *buf, size_t len, struct kx_donor_info *out
 	memset(out, 0, sizeof(*out));
 	out->this_module_name_off = 0x18U;
 
-	struct elf_view v;
+	struct kx_elf_view v;
 	int rc = kx_elf_view_init(buf, len, &v);
 	if (rc != 0)
 		return rc;
@@ -251,49 +180,7 @@ int kx_donor_parse_buf(const uint8_t *buf, size_t len, struct kx_donor_info *out
 	if (!has_init)
 		return -ENOENT;
 
-	if (out->has_cfi_check) {
-		out->cfi_mode = KX_DONOR_CFI_LTO;
-	} else if (v.syms && init_sym_idx < v.nsyms) {
-		const kx_elf64_sym_t *isym = &v.syms[init_sym_idx];
-		if (isym->st_shndx < v.eh->e_shnum && isym->st_value >= 4ULL) {
-			const kx_elf64_shdr_t *tsh = &v.shdrs[isym->st_shndx];
-			if (tsh->sh_type != KX_SHT_NOBITS && isym->st_value <= tsh->sh_size) {
-				uint32_t init_pre = 0;
-				kx_read_u32_le(
-					buf + tsh->sh_offset + isym->st_value - 4ULL, &init_pre);
-				out->donor_init_kcfi_hash = init_pre;
-
-				if (has_exit && exit_sym_idx < v.nsyms) {
-					const kx_elf64_sym_t *esym = &v.syms[exit_sym_idx];
-					if (esym->st_shndx < v.eh->e_shnum &&
-						esym->st_value >= 4ULL) {
-						const kx_elf64_shdr_t *esh =
-							&v.shdrs[esym->st_shndx];
-						if (esh->sh_type != KX_SHT_NOBITS &&
-							esym->st_value <= esh->sh_size) {
-							kx_read_u32_le(buf + esh->sh_offset +
-									       esym->st_value -
-									       4ULL,
-								&out->donor_exit_kcfi_hash);
-						}
-					}
-				}
-
-				if (init_pre == KCFI_INIT_DEFAULT) {
-					out->cfi_mode = KX_DONOR_CFI_KCFI_DEFAULT;
-				} else if (init_pre == KCFI_INIT_NORM_INT) {
-					out->cfi_mode = KX_DONOR_CFI_KCFI_NORM_INT;
-				} else if (is_probable_kcfi_word(init_pre) &&
-					   (!has_exit || is_probable_kcfi_word(
-								 out->donor_exit_kcfi_hash))) {
-					out->cfi_mode = KX_DONOR_CFI_KCFI_CUSTOM;
-				} else {
-					out->cfi_mode = KX_DONOR_CFI_NONE;
-				}
-			}
-		}
-	}
-
+	detect_donor_cfi_mode(&v, init_sym_idx, has_exit, exit_sym_idx, out);
 	return 0;
 }
 

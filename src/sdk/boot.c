@@ -10,13 +10,13 @@ struct kx_boot_blob __kx_boot_blob KX_USED KX_SECTION(".kx_boot") = {
 
 KX_WEAK const kx_client_exit_fn_t __kx_mod_exit = NULL;
 
-void sdk_memset(void *dst, int c, size_t n) {
+void kx_sdk_memset(void *dst, int c, size_t n) {
 	uint8_t *d = (uint8_t *)dst;
 	while (n--)
 		*d++ = (uint8_t)c;
 }
 
-static void sdk_memcpy(void *dst, const void *src, size_t n) {
+static void copy_bytes(void *dst, const void *src, size_t n) {
 	uint8_t *d = (uint8_t *)dst;
 	const uint8_t *s = (const uint8_t *)src;
 	while (n--)
@@ -24,12 +24,12 @@ static void sdk_memcpy(void *dst, const void *src, size_t n) {
 }
 
 KX_WEAK void *memcpy(void *dst, const void *src, size_t n) {
-	sdk_memcpy(dst, src, n);
+	copy_bytes(dst, src, n);
 	return dst;
 }
 
 KX_WEAK void *memset(void *dst, int c, size_t n) {
-	sdk_memset(dst, c, n);
+	kx_sdk_memset(dst, c, n);
 	return dst;
 }
 
@@ -58,7 +58,7 @@ KX_WEAK int memcmp(const void *a, const void *b, size_t n) {
 	return 0;
 }
 
-static void sdk_flush_icache(uint64_t start, uint64_t end) {
+static void flush_icache(uint64_t start, uint64_t end) {
 #if defined(__aarch64__)
 	uint64_t ctr = 0;
 	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
@@ -87,13 +87,13 @@ static int32_t try_attach_existing_hub(sdk_prctl_t prctl_fn, const char *client_
 
 	for (int attempt = 0; attempt < 16; attempt++) {
 		struct kx_kern_attach_req req;
-		sdk_memset(&req, 0, sizeof(req));
+		kx_sdk_memset(&req, 0, sizeof(req));
 		req.name = client_name;
 		req.abi_major = KX_ABI_MAJOR;
 		req.abi_minor = KX_ABI_MINOR;
 
 		struct kx_pt_regs regs;
-		sdk_memset(&regs, 0, sizeof(regs));
+		kx_sdk_memset(&regs, 0, sizeof(regs));
 		regs.regs[0] = (uint64_t)KX_PRCTL_ATTACH_KERN;
 		regs.regs[1] = KX_PRCTL_COOKIE;
 		regs.regs[2] = (uint64_t)(uintptr_t)&req;
@@ -124,6 +124,61 @@ static int32_t try_attach_existing_hub(sdk_prctl_t prctl_fn, const char *client_
 	return -KX_ENOENT;
 }
 
+static void resolve_boot_mem_ops(const struct kx_boot_blob *boot, struct kx_boot_mem_ops *ops) {
+	sdk_kallsyms_t klookup = (sdk_kallsyms_t)(uintptr_t)boot->kallsyms_lookup_name;
+	ops->exec_alloc = (sdk_execmem_alloc_t)(uintptr_t)boot->execmem_alloc_addr;
+	ops->mod_alloc = (sdk_module_alloc_t)(uintptr_t)boot->module_alloc_addr;
+	ops->exec_free = (sdk_execmem_free_t)(uintptr_t)boot->execmem_free_addr;
+	ops->vfree_fn = (sdk_vfree_t)(uintptr_t)boot->vfree_addr;
+	ops->set_rw = (sdk_set_mem_t)(uintptr_t)boot->set_memory_rw_addr;
+	ops->set_ro = (sdk_set_mem_t)(uintptr_t)boot->set_memory_ro_addr;
+	ops->set_x = (sdk_set_mem_t)(uintptr_t)boot->set_memory_x_addr;
+
+	if (!klookup)
+		return;
+	/* Linux 6.10+: execmem_alloc/free */
+	if (!ops->exec_alloc)
+		ops->exec_alloc = (sdk_execmem_alloc_t)(uintptr_t)klookup("execmem_alloc");
+	if (!ops->exec_free)
+		ops->exec_free = (sdk_execmem_free_t)(uintptr_t)klookup("execmem_free");
+	/* Linux 5.10-6.9: module_alloc/vfree */
+	if (!ops->mod_alloc)
+		ops->mod_alloc = (sdk_module_alloc_t)(uintptr_t)klookup("module_alloc");
+	if (!ops->vfree_fn)
+		ops->vfree_fn = (sdk_vfree_t)(uintptr_t)klookup("vfree");
+	if (!ops->set_rw)
+		ops->set_rw = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_rw");
+	if (!ops->set_ro)
+		ops->set_ro = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_ro");
+	if (!ops->set_x)
+		ops->set_x = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_x");
+}
+
+static void *boot_alloc_hub_mem(
+	const struct kx_boot_mem_ops *ops, uint32_t size, struct kx_hub_alloc_desc *alloc) {
+	/* Linux 6.10+ */
+	if (ops->exec_alloc) {
+		void *mem = ops->exec_alloc(0, size);
+		if (mem) {
+			alloc->alloc_kind = KX_HUB_ALLOC_EXECMEM;
+			alloc->free_fn =
+				(uint64_t)(uintptr_t)(ops->exec_free ? (void *)ops->exec_free
+								     : (void *)ops->vfree_fn);
+			return mem;
+		}
+	}
+	/* Linux 5.10-6.9 */
+	if (ops->mod_alloc) {
+		void *mem = ops->mod_alloc(size);
+		if (mem) {
+			alloc->alloc_kind = KX_HUB_ALLOC_MODULE_ALLOC;
+			alloc->free_fn = (uint64_t)(uintptr_t)ops->vfree_fn;
+			return mem;
+		}
+	}
+	return NULL;
+}
+
 static int32_t materialize_new_hub(const struct kx_boot_blob *boot, const char *client_name,
 	const struct kx_api **out_api, uint32_t *out_cid) {
 	size_t blob_len = (size_t)(__kx_hub_blob_end - __kx_hub_blob_start);
@@ -131,80 +186,42 @@ static int32_t materialize_new_hub(const struct kx_boot_blob *boot, const char *
 		return -KX_ENOEXEC;
 
 	struct kx_hub_hdr hdr;
-	sdk_memcpy(&hdr, __kx_hub_blob_start, sizeof(hdr));
+	copy_bytes(&hdr, __kx_hub_blob_start, sizeof(hdr));
 	if (hdr.magic != KX_HUB_MAGIC || hdr.abi_major != KX_ABI_MAJOR || hdr.total_size == 0 ||
 		(hdr.text_size % KX_HUB_PAGE_ALIGN) != 0 || hdr.entry_offset >= hdr.text_size)
 		return -KX_ENOEXEC;
 
-	sdk_kallsyms_t klookup = (sdk_kallsyms_t)(uintptr_t)boot->kallsyms_lookup_name;
-	sdk_execmem_alloc_t exec_alloc = (sdk_execmem_alloc_t)(uintptr_t)boot->execmem_alloc_addr;
-	sdk_module_alloc_t mod_alloc = (sdk_module_alloc_t)(uintptr_t)boot->module_alloc_addr;
-	sdk_execmem_free_t exec_free = (sdk_execmem_free_t)(uintptr_t)boot->execmem_free_addr;
-	sdk_vfree_t vfree_fn = (sdk_vfree_t)(uintptr_t)boot->vfree_addr;
-	sdk_set_mem_t set_rw = (sdk_set_mem_t)(uintptr_t)boot->set_memory_rw_addr;
-	sdk_set_mem_t set_ro = (sdk_set_mem_t)(uintptr_t)boot->set_memory_ro_addr;
-	sdk_set_mem_t set_x = (sdk_set_mem_t)(uintptr_t)boot->set_memory_x_addr;
-
-	if (klookup) {
-		if (!exec_alloc)
-			exec_alloc = (sdk_execmem_alloc_t)(uintptr_t)klookup("execmem_alloc");
-		if (!mod_alloc)
-			mod_alloc = (sdk_module_alloc_t)(uintptr_t)klookup("module_alloc");
-		if (!exec_free)
-			exec_free = (sdk_execmem_free_t)(uintptr_t)klookup("execmem_free");
-		if (!vfree_fn)
-			vfree_fn = (sdk_vfree_t)(uintptr_t)klookup("vfree");
-		if (!set_rw)
-			set_rw = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_rw");
-		if (!set_ro)
-			set_ro = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_ro");
-		if (!set_x)
-			set_x = (sdk_set_mem_t)(uintptr_t)klookup("set_memory_x");
-	}
+	struct kx_boot_mem_ops ops;
+	resolve_boot_mem_ops(boot, &ops);
 
 	struct kx_hub_alloc_desc alloc;
-	sdk_memset(&alloc, 0, sizeof(alloc));
+	kx_sdk_memset(&alloc, 0, sizeof(alloc));
 
-	void *hub_mem = NULL;
-	if (exec_alloc) {
-		hub_mem = exec_alloc(0, hdr.total_size);
-		if (hub_mem) {
-			alloc.alloc_kind = KX_HUB_ALLOC_EXECMEM;
-			alloc.free_fn = (uint64_t)(uintptr_t)(exec_free ? (void *)exec_free
-									: (void *)vfree_fn);
-		}
-	}
-	if (!hub_mem && mod_alloc) {
-		hub_mem = mod_alloc(hdr.total_size);
-		if (hub_mem) {
-			alloc.alloc_kind = KX_HUB_ALLOC_MODULE_ALLOC;
-			alloc.free_fn = (uint64_t)(uintptr_t)vfree_fn;
-		}
-	}
+	void *hub_mem = boot_alloc_hub_mem(&ops, hdr.total_size, &alloc);
 	if (!hub_mem)
 		return -KX_ENOMEM;
 
 	alloc.base = (uint64_t)(uintptr_t)hub_mem;
 	alloc.text_size = hdr.text_size;
 	alloc.total_size = hdr.total_size;
-	alloc.set_rw_fn = (uint64_t)(uintptr_t)set_rw;
+	alloc.set_rw_fn = (uint64_t)(uintptr_t)ops.set_rw;
 
 	uint32_t pg = boot->page_size ? boot->page_size : 4096U;
 	int text_pages = (int)(hdr.text_size / pg);
 	int total_pages = (int)(hdr.total_size / pg);
 
-	if (set_rw)
-		set_rw(alloc.base, total_pages);
+	if (ops.set_rw)
+		ops.set_rw(alloc.base, total_pages);
 
-	sdk_memset(hub_mem, 0, hdr.total_size);
+	kx_sdk_memset(hub_mem, 0, hdr.total_size);
 	size_t copy_len = (blob_len <= hdr.total_size) ? blob_len : hdr.total_size;
-	sdk_memcpy(hub_mem, __kx_hub_blob_start, copy_len);
+	copy_bytes(hub_mem, __kx_hub_blob_start, copy_len);
 
-	if (set_ro)
-		set_ro(alloc.base, text_pages);
-	if (set_x)
-		set_x(alloc.base, text_pages);
-	sdk_flush_icache(alloc.base, alloc.base + hdr.text_size);
+	if (ops.set_ro)
+		ops.set_ro(alloc.base, text_pages);
+	if (ops.set_x)
+		ops.set_x(alloc.base, text_pages);
+	flush_icache(alloc.base, alloc.base + hdr.text_size);
 
 	kx_hub_bootstrap_fn_t entry =
 		(kx_hub_bootstrap_fn_t)(uintptr_t)(alloc.base + hdr.entry_offset);
@@ -212,12 +229,12 @@ static int32_t materialize_new_hub(const struct kx_boot_blob *boot, const char *
 	uint32_t first_cid = 0;
 	struct kx_api *api = entry(boot, &alloc, client_name, &first_cid, &boot_err);
 	if (!api || boot_err != KX_OK) {
-		if (set_rw)
-			set_rw(alloc.base, text_pages);
-		if (alloc.alloc_kind == KX_HUB_ALLOC_EXECMEM && exec_free)
-			exec_free(hub_mem);
-		else if (vfree_fn)
-			vfree_fn(hub_mem);
+		if (ops.set_rw)
+			ops.set_rw(alloc.base, text_pages);
+		if (alloc.alloc_kind == KX_HUB_ALLOC_EXECMEM && ops.exec_free)
+			ops.exec_free(hub_mem);
+		else if (ops.vfree_fn)
+			ops.vfree_fn(hub_mem);
 		return (boot_err != 0) ? boot_err : -KX_EIO;
 	}
 
@@ -245,13 +262,13 @@ static void free_hub_from_host(const struct kx_hub_teardown_info *td) {
 	}
 }
 
-static void sdk_probe_hwbp_on_cpu(void *udata) {
+static void probe_hwbp_on_cpu(void *udata) {
 	const struct kx_api *api = (const struct kx_api *)udata;
 	if (api && api->hwbp_probe_cpu)
 		api->hwbp_probe_cpu();
 }
 
-static int kx_sdk_module_init_impl(const char *mod_name, kx_client_init_fn_t init_fn) {
+static int module_init_impl(const char *mod_name, kx_client_init_fn_t init_fn) {
 	if (!mod_name || !mod_name[0])
 		return -KX_EINVAL;
 
@@ -260,6 +277,7 @@ static int kx_sdk_module_init_impl(const char *mod_name, kx_client_init_fn_t ini
 
 	sdk_kallsyms_t klookup = (sdk_kallsyms_t)(uintptr_t)__kx_boot_blob.kallsyms_lookup_name;
 	sdk_prctl_t prctl_fn = (sdk_prctl_t)(uintptr_t)__kx_boot_blob.prctl_addr;
+	/* Linux 4.17+ arm64 syscall wrapper; fallback to legacy sys_prctl */
 	if (!prctl_fn && klookup) {
 		uint64_t p = klookup("__arm64_sys_prctl");
 		if (!p)
@@ -289,14 +307,14 @@ static int kx_sdk_module_init_impl(const char *mod_name, kx_client_init_fn_t ini
 	kx_cfi_bridge_reset();
 
 	if (bootstrapped_new)
-		kx_on_each_cpu(sdk_probe_hwbp_on_cpu, (void *)api, 1);
+		kx_on_each_cpu(probe_hwbp_on_cpu, (void *)api, 1);
 
 	if (init_fn) {
 		int u_rc = init_fn(&g_self_client);
 		if (u_rc != 0) {
 			kx_cfi_bridge_drain_all();
 			struct kx_hub_teardown_info td;
-			sdk_memset(&td, 0, sizeof(td));
+			kx_sdk_memset(&td, 0, sizeof(td));
 			api->client_detach(cid, &td);
 			g_self_client.api = NULL;
 			g_self_client.client_id = 0;
@@ -308,7 +326,7 @@ static int kx_sdk_module_init_impl(const char *mod_name, kx_client_init_fn_t ini
 	return 0;
 }
 
-static void kx_sdk_module_exit_impl(kx_client_exit_fn_t exit_fn) {
+static void module_exit_impl(kx_client_exit_fn_t exit_fn) {
 	if (!g_self_client.api)
 		return;
 
@@ -321,7 +339,7 @@ static void kx_sdk_module_exit_impl(kx_client_exit_fn_t exit_fn) {
 	uint32_t cid = g_self_client.client_id;
 
 	struct kx_hub_teardown_info td;
-	sdk_memset(&td, 0, sizeof(td));
+	kx_sdk_memset(&td, 0, sizeof(td));
 	api->client_detach(cid, &td);
 
 	g_self_client.api = NULL;
@@ -331,9 +349,9 @@ static void kx_sdk_module_exit_impl(kx_client_exit_fn_t exit_fn) {
 }
 
 int kx_sdk_init_entry(void) {
-	return kx_sdk_module_init_impl(__kx_mod_name, __kx_mod_init);
+	return module_init_impl(__kx_mod_name, __kx_mod_init);
 }
 
 void kx_sdk_exit_entry(void) {
-	kx_sdk_module_exit_impl(__kx_mod_exit);
+	module_exit_impl(__kx_mod_exit);
 }

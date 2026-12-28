@@ -12,6 +12,7 @@ static int sym_matches(const char *sym, const char *want) {
 		return 2;
 	size_t wlen = strlen(want);
 	if (strncmp(sym, want, wlen) == 0 && sym[wlen] == '.') {
+		/* Linux 5.10-5.15 LTO-CFI: skip jump-table stub */
 		if (strcmp(sym + wlen, ".cfi_jt") == 0)
 			return 0;
 		return 1;
@@ -69,17 +70,17 @@ int kx_kallsyms_fill_boot(const char *kallsyms_path, struct kx_boot_blob *boot) 
 			 sym_matches(name, "kallsyms_on_each_symbol"))
 			boot->kallsyms_on_each_symbol = (uint64_t)addr;
 		else if (sym_matches(name, "__arm64_sys_prctl") == 2)
-			boot->prctl_addr = (uint64_t)addr;
+			boot->prctl_addr = (uint64_t)addr; /* Linux 4.17+ arm64 syscall wrapper */
 		else if (!prctl_fallback && sym_matches(name, "sys_prctl"))
-			prctl_fallback = (uint64_t)addr;
+			prctl_fallback = (uint64_t)addr; /* Legacy syscall symbol fallback */
 		else if (!boot->module_alloc_addr && sym_matches(name, "module_alloc"))
-			boot->module_alloc_addr = (uint64_t)addr;
+			boot->module_alloc_addr = (uint64_t)addr; /* Linux 5.10-6.9 */
 		else if (!boot->execmem_alloc_addr && sym_matches(name, "execmem_alloc"))
-			boot->execmem_alloc_addr = (uint64_t)addr;
+			boot->execmem_alloc_addr = (uint64_t)addr; /* Linux 6.10+ */
 		else if (!boot->vfree_addr && sym_matches(name, "vfree"))
-			boot->vfree_addr = (uint64_t)addr;
+			boot->vfree_addr = (uint64_t)addr; /* Linux 5.10-6.9 */
 		else if (!boot->execmem_free_addr && sym_matches(name, "execmem_free"))
-			boot->execmem_free_addr = (uint64_t)addr;
+			boot->execmem_free_addr = (uint64_t)addr; /* Linux 6.10+ */
 		else if (!boot->set_memory_x_addr && sym_matches(name, "set_memory_x"))
 			boot->set_memory_x_addr = (uint64_t)addr;
 		else if (!boot->set_memory_ro_addr && sym_matches(name, "set_memory_ro"))

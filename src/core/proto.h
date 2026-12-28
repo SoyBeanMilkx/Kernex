@@ -3,14 +3,23 @@
 
 #include "kernex.h"
 
-#define KX_HUB_MAGIC  0x4255485F584B3031ULL
+#ifdef __ASSEMBLER__
+#define KX_U64_C(v) v
+#else
+#define KX_U64_C(v) v##ULL
+#endif
+
+#define KX_HUB_MAGIC      KX_U64_C(0x4255485F584B3031)
+#define KX_HUB_HDR_SIZE   48
+#define KX_HUB_PAGE_ALIGN 0x4000
+
+#ifndef __ASSEMBLER__
+
 #define KX_BOOT_MAGIC 0x544F4F425F584B31ULL
 
 #define KX_MAX_HOOK_CHAIN   8U
 #define KX_MAX_SS_TASKS     64U
 #define KX_MAX_RPC_HANDLERS 64U
-
-#define KX_HUB_PAGE_ALIGN 0x4000U
 
 #define KX_PRCTL_DISCOVER    0x4B580001U
 #define KX_PRCTL_ATTACH_KERN 0x4B580002U
@@ -127,5 +136,7 @@ static inline void kx_raw_spin_lock(kx_spinlock_t *l) {
 static inline void kx_raw_spin_unlock(kx_spinlock_t *l) {
 	__atomic_store_n(&l->locked, 0, __ATOMIC_RELEASE);
 }
+
+#endif
 
 #endif

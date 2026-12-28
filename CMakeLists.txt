@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.20)
 project(kernex LANGUAGES NONE)
 
 set(ANDROID_API "29" CACHE STRING "Android API level")
@@ -30,17 +30,22 @@ endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-set(KCC      "${NDK_BIN}/clang")
-set(KLD      "${NDK_BIN}/ld.lld")
+set(S "${CMAKE_SOURCE_DIR}")
+set(B "${CMAKE_BINARY_DIR}")
+
+set(KERNEX_ROOT "${S}")
+set(KERNEX_BIN_DIR "${B}")
+set(KERNEX_NDK_BIN "${NDK_BIN}")
+include("${S}/tools/kernex.cmake")
+
+set(KCC      "${KERNEX_KCC}")
+set(KLD      "${KERNEX_KLD}")
 set(KAR      "${NDK_BIN}/llvm-ar")
-set(KOBJCOPY "${NDK_BIN}/llvm-objcopy")
-set(KREADELF "${NDK_BIN}/llvm-readelf")
+set(KOBJCOPY "${KERNEX_KOBJCOPY}")
+set(KREADELF "${KERNEX_KREADELF}")
 set(KOBJDUMP "${NDK_BIN}/llvm-objdump")
 set(UCC      "${NDK_BIN}/aarch64-linux-android${ANDROID_API}-clang")
 set(PY       "${Python3_EXECUTABLE}")
-
-set(S "${CMAKE_SOURCE_DIR}")
-set(B "${CMAKE_BINARY_DIR}")
 
 set(CORE_FLAGS
     --target=aarch64-linux-gnu -O2 -g -Wall -Wextra -Werror
@@ -53,14 +58,7 @@ set(CORE_FLAGS
     -fno-jump-tables -fno-exceptions -nostdlib
 )
 
-set(SDK_FLAGS
-    --target=aarch64-linux-gnu -O2 -g -Wall -Wextra -Werror
-    -DKX_FREESTANDING -I${S}/include -I${S}/src/sdk
-    -fno-pic -fno-pie -ffreestanding -fno-builtin
-    -ffixed-x18 -mgeneral-regs-only -mbranch-protection=bti -mcmodel=small
-    -fno-stack-protector -fno-asynchronous-unwind-tables
-    -fno-unwind-tables -fno-exceptions
-)
+set(SDK_FLAGS ${KERNEX_KERNEL_CFLAGS} -I${S}/src/sdk)
 
 set(CORTEX_FLAGS -O2 -g -Wall -Wextra -Werror -I${S}/include -fPIC)
 
@@ -72,11 +70,13 @@ function(kx_compile out_var cc subdir)
         get_filename_component(_ext  "${_src}" LAST_EXT)
         string(REPLACE "." "" _ext "${_ext}")
         set(_obj "${B}/obj/${subdir}/${_stem}_${_ext}.o")
+        set(_dep "${_obj}.d")
         add_custom_command(
             OUTPUT "${_obj}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/obj/${subdir}"
-            COMMAND "${cc}" ${A_FLAGS} -c "${S}/${_src}" -o "${_obj}"
+            COMMAND "${cc}" ${A_FLAGS} -MMD -MF "${_dep}" -c "${S}/${_src}" -o "${_obj}"
             DEPENDS "${S}/${_src}" ${A_DEPS}
+            DEPFILE "${_dep}"
             VERBATIM
         )
         list(APPEND _objs "${_obj}")
@@ -86,11 +86,8 @@ endfunction()
 
 kx_compile(CORE_OBJS "${KCC}" core
     FLAGS ${CORE_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/core/core.h
-          ${S}/src/core/base/base.h ${S}/src/core/ctrl/ctrl.h
-          ${S}/src/core/hook/hook.h ${S}/src/core/hwbp/hwbp.h
-    SRCS  src/core/base/btf.c src/core/base/kern.c src/core/base/ksym.c
-          src/core/base/mmu.c src/core/base/util.c
+    SRCS  src/core/base/btf.c src/core/base/kabi.c src/core/base/kern.c
+          src/core/base/ksym.c src/core/base/mmu.c src/core/base/util.c
           src/core/ctrl/client.c src/core/ctrl/entry.c src/core/ctrl/entry.S src/core/ctrl/rpc.c
           src/core/hook/chain.c src/core/hook/patch.c src/core/hook/reloc.c src/core/hook/tramp.S
           src/core/hwbp/regs.S src/core/hwbp/slot.c src/core/hwbp/step.c src/core/hwbp/trap.c
@@ -115,16 +112,16 @@ add_custom_command(
 
 kx_compile(SDK_PLAIN_OBJS "${KCC}" sdk
     FLAGS ${SDK_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/sdk/sdk.h
     SRCS  src/sdk/boot.c src/sdk/call.c src/sdk/cfi.S src/sdk/stub.c
 )
 
 add_custom_command(
     OUTPUT "${B}/obj/sdk/cfi_c.o"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/obj/sdk"
-    COMMAND "${KCC}" ${SDK_FLAGS} -fsanitize=kcfi -c "${S}/src/sdk/cfi.c" -o "${B}/obj/sdk/cfi_c.o"
+    COMMAND "${KCC}" ${SDK_FLAGS} -fsanitize=kcfi -MMD -MF "${B}/obj/sdk/cfi_c.o.d" -c "${S}/src/sdk/cfi.c" -o "${B}/obj/sdk/cfi_c.o"
     COMMAND "${PY}" "${S}/tools/check.py" --mode=cfi --elf "${B}/obj/sdk/cfi_c.o" --objdump "${KOBJDUMP}"
-    DEPENDS "${S}/src/sdk/cfi.c" "${S}/include/kernex.h" "${S}/src/core/proto.h" "${S}/src/sdk/sdk.h" "${S}/tools/check.py"
+    DEPENDS "${S}/src/sdk/cfi.c" "${S}/tools/check.py"
+    DEPFILE "${B}/obj/sdk/cfi_c.o.d"
     VERBATIM
 )
 
@@ -148,9 +145,8 @@ add_custom_command(
 
 kx_compile(CORTEX_OBJS "${UCC}" user
     FLAGS ${CORTEX_FLAGS}
-    DEPS  ${S}/include/kernex.h ${S}/src/core/proto.h ${S}/src/user/user.h
-    SRCS  src/user/donor.c src/user/gzip.c src/user/ksym.c
-          src/user/load.c src/user/patch.c src/user/run.c src/user/stat.c
+    SRCS  src/user/cli.c src/user/donor.c src/user/elf.c src/user/gzip.c
+          src/user/ksym.c src/user/load.c src/user/patch.c src/user/run.c src/user/stat.c
 )
 
 add_custom_command(
@@ -172,8 +168,9 @@ function(kx_add_demo name)
     add_custom_command(
         OUTPUT "${_obj}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${B}/obj/demo"
-        COMMAND "${KCC}" ${SDK_FLAGS} -c "${_src}" -o "${_obj}"
-        DEPENDS "${_src}" "${S}/include/kernex.h" "${S}/include/syscall.h"
+        COMMAND "${KCC}" ${SDK_FLAGS} -MMD -MF "${_obj}.d" -c "${_src}" -o "${_obj}"
+        DEPENDS "${_src}"
+        DEPFILE "${_obj}.d"
         VERBATIM
     )
     add_custom_command(

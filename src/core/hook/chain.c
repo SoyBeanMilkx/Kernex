@@ -1,17 +1,30 @@
 #include "hook.h"
 
-_Static_assert(__builtin_offsetof(struct kx_hook_args, arg) == 0, "arg offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, x8) == 96, "x8 offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, lr) == 104, "lr offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, ret) == 112, "ret offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, ret1) == 120, "ret1 offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, origin) == 128, "origin offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, local) == 136, "local offset mismatch");
 _Static_assert(
-	__builtin_offsetof(struct kx_hook_args, skip_origin) == 200, "skip_origin offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, flags) == 204, "flags offset mismatch");
-_Static_assert(__builtin_offsetof(struct kx_hook_args, udata) == 208, "udata offset mismatch");
-_Static_assert(sizeof(struct kx_hook_args) == 216, "kx_hook_args size mismatch");
+	__builtin_offsetof(struct kx_hook_args, arg) == KX_HA_ARG_OFF, "arg offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, arg[8]) == KX_HA_ARG8_OFF,
+	"arg[8] offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, arg[10]) == KX_HA_ARG10_OFF,
+	"arg[10] offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, x8) == KX_HA_X8_OFF, "x8 offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, lr) == KX_HA_LR_OFF, "lr offset mismatch");
+_Static_assert(
+	__builtin_offsetof(struct kx_hook_args, ret) == KX_HA_RET_OFF, "ret offset mismatch");
+_Static_assert(
+	__builtin_offsetof(struct kx_hook_args, ret1) == KX_HA_RET1_OFF, "ret1 offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, origin) == KX_HA_ORIGIN_OFF,
+	"origin offset mismatch");
+_Static_assert(
+	__builtin_offsetof(struct kx_hook_args, local) == KX_HA_LOCAL_OFF, "local offset mismatch");
+_Static_assert(__builtin_offsetof(struct kx_hook_args, skip_origin) == KX_HA_SKIP_OFF,
+	"skip_origin offset mismatch");
+_Static_assert(
+	__builtin_offsetof(struct kx_hook_args, flags) == KX_HA_FLAGS_OFF, "flags offset mismatch");
+_Static_assert(
+	__builtin_offsetof(struct kx_hook_args, udata) == KX_HA_UDATA_OFF, "udata offset mismatch");
+_Static_assert(sizeof(struct kx_hook_args) == KX_HA_SIZE, "kx_hook_args size mismatch");
+_Static_assert(KX_TRAMP_ARGS_OFF + KX_HA_SIZE <= KX_TRAMP_FRAME && (KX_TRAMP_FRAME % 16) == 0,
+	"tramp frame mismatch");
 
 struct kx_hook_mgr g_hooks;
 
@@ -45,6 +58,20 @@ int32_t kx_hook_subsystem_init(void) {
 	g_hooks.exec_pool_size = pool_size;
 	g_hooks.exec_pool_kind = kind;
 	return KX_OK;
+}
+
+static void clear_node_payload(struct kx_hook_node *node) {
+	kx_atomic_store_rel(&node->enabled, 0U);
+	node->client_id = 0;
+	node->priority = 0;
+	node->flags = 0;
+	node->reserved = 0;
+	node->handle = 0;
+	node->before = NULL;
+	node->after = NULL;
+	node->udata = NULL;
+	for (uint32_t k = 0; k < KX_REENTER_SLOTS; k++)
+		kx_atomic_store_rel(&node->active_tasks[k], 0ULL);
 }
 
 static int drain_slot_inflight(struct kx_hook_slot *slot) {
@@ -83,16 +110,23 @@ void kx_hook_subsystem_fini(void) {
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
 
-		uint64_t patch_addr = s->target_addr + (uint64_t)s->reloc.patch_offset_insns * 4ULL;
+		uint64_t patch_addr = kx_atomic_load_rlx(&s->target_addr) +
+				      (uint64_t)s->reloc.patch_offset_insns * 4ULL;
 		kx_hook_patch_text(patch_addr, s->reloc.orig_insns, s->reloc.patch_count);
 		kx_atomic_store_rel(&s->state, KX_SLOT_DRAINING);
 
 		if (drain_slot_inflight(s)) {
-			kx_memset(s->nodes, 0, sizeof(s->nodes));
+			uint64_t irq = 0;
+			kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
+			for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
+				clear_node_payload(&s->nodes[j]);
+				kx_atomic_store_rel(&s->nodes[j].active, KX_NODE_FREE);
+			}
 			s->chain_count = 0;
 			s->is_replace = 0;
-			s->target_addr = 0;
+			kx_atomic_store_rel(&s->target_addr, 0ULL);
 			kx_atomic_store_rel(&s->state, KX_SLOT_FREE);
+			kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 		} else {
 			kx_atomic_add_fetch(&g_hooks.blocked_slots, 1U);
 			kx_kutil_log(KX_LOG_ERR,
@@ -175,7 +209,8 @@ void kx_hook_dispatch_c(uint32_t slot_idx, struct kx_hook_args *args) {
 
 	for (uint32_t i = 0; i < KX_MAX_HOOK_CHAIN; i++) {
 		struct kx_hook_node *nd = &slot->nodes[i];
-		if (!kx_atomic_load_acq(&nd->active) || !kx_atomic_load_acq(&nd->enabled))
+		if (kx_atomic_load_acq(&nd->active) != KX_NODE_ACTIVE ||
+			!kx_atomic_load_acq(&nd->enabled))
 			continue;
 
 		int rslot = -1;
@@ -285,7 +320,7 @@ int32_t kx_hook_add_ex_impl(
 	for (uint32_t i = 0; i < KX_MAX_HOOK_SLOTS; i++) {
 		uint32_t st = kx_atomic_load_rlx(&g_hooks.slots[i].state);
 		if (st == KX_SLOT_ACTIVE) {
-			if (g_hooks.slots[i].target_addr == target_addr) {
+			if (kx_atomic_load_rlx(&g_hooks.slots[i].target_addr) == target_addr) {
 				existing_idx = (int32_t)i;
 				break;
 			}
@@ -304,7 +339,7 @@ int32_t kx_hook_add_ex_impl(
 
 		int32_t node_idx = -1;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (!kx_atomic_load_rlx(&slot->nodes[j].active)) {
+			if (kx_atomic_load_acq(&slot->nodes[j].active) == KX_NODE_FREE) {
 				node_idx = (int32_t)j;
 				break;
 			}
@@ -317,7 +352,7 @@ int32_t kx_hook_add_ex_impl(
 
 		uint64_t handle = g_hooks.next_handle++;
 		struct kx_hook_node *node = &slot->nodes[node_idx];
-		kx_memset(node, 0, sizeof(*node));
+		clear_node_payload(node);
 		node->client_id = client_id;
 		node->priority = cfg->priority;
 		node->flags = cfg->flags;
@@ -326,7 +361,7 @@ int32_t kx_hook_add_ex_impl(
 		node->after = cfg->after;
 		node->udata = cfg->udata;
 		kx_atomic_store_rel(&node->enabled, initial_enabled);
-		kx_atomic_store_rel(&node->active, 1U);
+		kx_atomic_store_rel(&node->active, KX_NODE_ACTIVE);
 		slot->chain_count++;
 
 		kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
@@ -368,11 +403,14 @@ int32_t kx_hook_add_ex_impl(
 	}
 
 	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-	slot->target_addr = target_addr;
+	kx_atomic_store_rel(&slot->target_addr, target_addr);
 	slot->is_replace = 0U;
 	kx_memcpy(&slot->reloc, &reloc, sizeof(reloc));
 	slot->chain_count = 1U;
-	kx_memset(slot->nodes, 0, sizeof(slot->nodes));
+	for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
+		clear_node_payload(&slot->nodes[j]);
+		kx_atomic_store_rel(&slot->nodes[j].active, KX_NODE_FREE);
+	}
 	slot->nodes[0].client_id = client_id;
 	slot->nodes[0].priority = cfg->priority;
 	slot->nodes[0].flags = cfg->flags;
@@ -381,7 +419,7 @@ int32_t kx_hook_add_ex_impl(
 	slot->nodes[0].after = cfg->after;
 	slot->nodes[0].udata = cfg->udata;
 	kx_atomic_store_rel(&slot->nodes[0].enabled, initial_enabled);
-	kx_atomic_store_rel(&slot->nodes[0].active, 1U);
+	kx_atomic_store_rel(&slot->nodes[0].active, KX_NODE_ACTIVE);
 	kx_atomic_store_rel(&slot->state, KX_SLOT_ACTIVE);
 	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 
@@ -389,9 +427,9 @@ int32_t kx_hook_add_ex_impl(
 	rc = kx_hook_patch_text(patch_addr, reloc.patch_insns, reloc.patch_count);
 	if (rc != KX_OK) {
 		kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-		kx_atomic_store_rel(&slot->nodes[0].active, 0U);
+		kx_atomic_store_rel(&slot->nodes[0].active, KX_NODE_FREE);
 		slot->chain_count = 0;
-		slot->target_addr = 0;
+		kx_atomic_store_rel(&slot->target_addr, 0ULL);
 		kx_atomic_store_rel(&slot->state, KX_SLOT_FREE);
 		kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 		kx_hook_patch_unlock();
@@ -430,7 +468,8 @@ int32_t kx_hook_replace_impl(uint32_t client_id, uint64_t target_addr, void *rep
 	int32_t free_idx = -1;
 	for (uint32_t i = 0; i < KX_MAX_HOOK_SLOTS; i++) {
 		uint32_t st = kx_atomic_load_rlx(&g_hooks.slots[i].state);
-		if (st == KX_SLOT_ACTIVE && g_hooks.slots[i].target_addr == target_addr) {
+		if (st == KX_SLOT_ACTIVE &&
+			kx_atomic_load_rlx(&g_hooks.slots[i].target_addr) == target_addr) {
 			kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 			kx_hook_patch_unlock();
 			return -KX_EBUSY;
@@ -468,16 +507,19 @@ int32_t kx_hook_replace_impl(uint32_t client_id, uint64_t target_addr, void *rep
 	}
 
 	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-	slot->target_addr = target_addr;
+	kx_atomic_store_rel(&slot->target_addr, target_addr);
 	slot->is_replace = 1U;
 	kx_memcpy(&slot->reloc, &reloc, sizeof(reloc));
 	slot->chain_count = 1U;
-	kx_memset(slot->nodes, 0, sizeof(slot->nodes));
+	for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
+		clear_node_payload(&slot->nodes[j]);
+		kx_atomic_store_rel(&slot->nodes[j].active, KX_NODE_FREE);
+	}
 	slot->nodes[0].client_id = client_id;
 	slot->nodes[0].handle = handle;
 	slot->nodes[0].udata = replace_fn;
 	kx_atomic_store_rel(&slot->nodes[0].enabled, 1U);
-	kx_atomic_store_rel(&slot->nodes[0].active, 1U);
+	kx_atomic_store_rel(&slot->nodes[0].active, KX_NODE_ACTIVE);
 	kx_atomic_store_rel(&slot->state, KX_SLOT_ACTIVE);
 	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 
@@ -485,10 +527,10 @@ int32_t kx_hook_replace_impl(uint32_t client_id, uint64_t target_addr, void *rep
 	rc = kx_hook_patch_text(patch_addr, reloc.patch_insns, reloc.patch_count);
 	if (rc != KX_OK) {
 		kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-		kx_atomic_store_rel(&slot->nodes[0].active, 0U);
+		kx_atomic_store_rel(&slot->nodes[0].active, KX_NODE_FREE);
 		slot->chain_count = 0;
 		slot->is_replace = 0;
-		slot->target_addr = 0;
+		kx_atomic_store_rel(&slot->target_addr, 0ULL);
 		kx_atomic_store_rel(&slot->state, KX_SLOT_FREE);
 		kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 		kx_hook_patch_unlock();
@@ -506,20 +548,26 @@ int32_t kx_hook_set_enabled_impl(uint32_t client_id, uint64_t handle, int32_t en
 	if (handle == 0ULL)
 		return -KX_EINVAL;
 
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_HOOK_SLOTS; i++) {
 		struct kx_hook_slot *s = &g_hooks.slots[i];
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE || s->is_replace)
 			continue;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (kx_atomic_load_acq(&s->nodes[j].active) &&
+			if (kx_atomic_load_acq(&s->nodes[j].active) == KX_NODE_ACTIVE &&
 				s->nodes[j].handle == handle) {
-				if (s->nodes[j].client_id != client_id)
+				if (s->nodes[j].client_id != client_id) {
+					kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 					return -KX_EPERM;
+				}
 				kx_atomic_store_rel(&s->nodes[j].enabled, enabled ? 1U : 0U);
+				kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 				return KX_OK;
 			}
 		}
 	}
+	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 	return -KX_ENOENT;
 }
 
@@ -530,20 +578,21 @@ static int32_t remove_node_from_slot_locked(struct kx_hook_slot *slot, uint32_t 
 	struct kx_reloc_result saved_reloc;
 
 	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-	if (!kx_atomic_load_rlx(&slot->nodes[node_idx].active)) {
+	if (kx_atomic_load_rlx(&slot->nodes[node_idx].active) != KX_NODE_ACTIVE) {
 		kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 		return -KX_ENOENT;
 	}
 
 	kx_atomic_store_rel(&slot->nodes[node_idx].enabled, 0U);
-	kx_atomic_store_rel(&slot->nodes[node_idx].active, 0U);
+	kx_atomic_store_rel(&slot->nodes[node_idx].active, KX_NODE_DRAINING);
 	if (slot->chain_count > 0U)
 		slot->chain_count--;
 
 	if (slot->chain_count == 0U) {
 		need_restore = 1;
 		kx_memcpy(&saved_reloc, &slot->reloc, sizeof(saved_reloc));
-		patch_addr = slot->target_addr + (uint64_t)saved_reloc.patch_offset_insns * 4ULL;
+		patch_addr = kx_atomic_load_rlx(&slot->target_addr) +
+			     (uint64_t)saved_reloc.patch_offset_insns * 4ULL;
 		kx_atomic_store_rel(&slot->state, KX_SLOT_DRAINING);
 	}
 	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
@@ -552,9 +601,12 @@ static int32_t remove_node_from_slot_locked(struct kx_hook_slot *slot, uint32_t 
 		kx_hook_patch_text(patch_addr, saved_reloc.orig_insns, saved_reloc.patch_count);
 		if (drain_slot_inflight(slot)) {
 			kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-			slot->target_addr = 0;
+			kx_atomic_store_rel(&slot->target_addr, 0ULL);
 			slot->is_replace = 0;
-			kx_memset(slot->nodes, 0, sizeof(slot->nodes));
+			for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
+				clear_node_payload(&slot->nodes[j]);
+				kx_atomic_store_rel(&slot->nodes[j].active, KX_NODE_FREE);
+			}
 			kx_atomic_store_rel(&slot->state, KX_SLOT_FREE);
 			kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 		} else {
@@ -562,14 +614,16 @@ static int32_t remove_node_from_slot_locked(struct kx_hook_slot *slot, uint32_t 
 			kx_kutil_log(KX_LOG_WARN,
 				"kernex: hook on 0x%llx still has %u blocked inflight call(s); "
 				"slot pinned\n",
-				slot->target_addr, (uint64_t)kx_atomic_load_acq(&slot->inflight),
-				0ULL, 0ULL);
+				kx_atomic_load_rlx(&slot->target_addr),
+				(uint64_t)kx_atomic_load_acq(&slot->inflight), 0ULL, 0ULL);
 		}
 	} else {
-		drain_slot_inflight(slot);
-		kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
-		kx_memset(&slot->nodes[node_idx], 0, sizeof(slot->nodes[node_idx]));
-		kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
+		if (drain_slot_inflight(slot)) {
+			kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
+			clear_node_payload(&slot->nodes[node_idx]);
+			kx_atomic_store_rel(&slot->nodes[node_idx].active, KX_NODE_FREE);
+			kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
+		}
 	}
 
 	return KX_OK;
@@ -585,7 +639,7 @@ int32_t kx_hook_del_impl(uint32_t client_id, uint64_t handle) {
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (kx_atomic_load_acq(&s->nodes[j].active) &&
+			if (kx_atomic_load_acq(&s->nodes[j].active) == KX_NODE_ACTIVE &&
 				s->nodes[j].handle == handle) {
 				if (s->nodes[j].client_id != client_id) {
 					kx_hook_patch_unlock();
@@ -612,10 +666,11 @@ int32_t kx_hook_del_by_addr_impl(
 		struct kx_hook_slot *s = &g_hooks.slots[i];
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
-		if (s->target_addr != target_addr && s->target_addr != resolved)
+		uint64_t starget = kx_atomic_load_rlx(&s->target_addr);
+		if (starget != target_addr && starget != resolved)
 			continue;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (kx_atomic_load_acq(&s->nodes[j].active) &&
+			if (kx_atomic_load_acq(&s->nodes[j].active) == KX_NODE_ACTIVE &&
 				s->nodes[j].client_id == client_id &&
 				s->nodes[j].before == before && s->nodes[j].after == after) {
 				int32_t rc = remove_node_from_slot_locked(s, j);
@@ -636,7 +691,7 @@ uint32_t kx_hook_reclaim_client(uint32_t client_id) {
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (kx_atomic_load_acq(&s->nodes[j].active) &&
+			if (kx_atomic_load_acq(&s->nodes[j].active) == KX_NODE_ACTIVE &&
 				s->nodes[j].client_id == client_id) {
 				if (remove_node_from_slot_locked(s, j) == KX_OK)
 					reclaimed++;
@@ -649,32 +704,38 @@ uint32_t kx_hook_reclaim_client(uint32_t client_id) {
 
 uint32_t kx_hook_count_client(uint32_t client_id) {
 	uint32_t cnt = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_HOOK_SLOTS; i++) {
 		struct kx_hook_slot *s = &g_hooks.slots[i];
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
 		for (uint32_t j = 0; j < KX_MAX_HOOK_CHAIN; j++) {
-			if (kx_atomic_load_acq(&s->nodes[j].active) &&
+			if (kx_atomic_load_acq(&s->nodes[j].active) == KX_NODE_ACTIVE &&
 				s->nodes[j].client_id == client_id)
 				cnt++;
 		}
 	}
+	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 	return cnt;
 }
 
 void kx_hook_fill_stats(struct kx_status_snapshot *snap) {
 	uint32_t n = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_hooks.lock, &irq);
 	for (uint32_t i = 0; i < KX_MAX_HOOK_SLOTS; i++) {
 		struct kx_hook_slot *s = &g_hooks.slots[i];
 		if (kx_atomic_load_acq(&s->state) != KX_SLOT_ACTIVE)
 			continue;
-		snap->hooks[n].target_addr = s->target_addr;
+		snap->hooks[n].target_addr = kx_atomic_load_rlx(&s->target_addr);
 		snap->hooks[n].chain_len = s->chain_count;
 		snap->hooks[n].inflight = kx_atomic_load_rlx(&s->inflight);
 		snap->hooks[n].patch_len = s->reloc.patch_count * 4U;
 		snap->hooks[n].reserved = s->is_replace;
 		n++;
 	}
+	kx_spin_unlock_irqrestore_impl(&g_hooks.lock, irq);
 	snap->num_hooks = n;
 	snap->summary.hook_count = n;
 }

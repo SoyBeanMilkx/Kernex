@@ -11,6 +11,7 @@ static int fuzzy_match_cb(void *data, const char *name, void *mod, uint64_t addr
 
 	char next = name[ctx->base_len];
 	if (next == '\0' || next == '.') {
+		/* Linux 5.10-5.15 LTO-CFI: skip jump-table stub */
 		if (next == '.' && kx_strcmp(name + ctx->base_len, ".cfi_jt") == 0)
 			return 0;
 		ctx->found_addr = addr;

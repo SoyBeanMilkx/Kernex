@@ -1,8 +1,8 @@
 #ifndef KERNEX_USER_H
 #define KERNEX_USER_H
 
-#include "kernex.h"
 #include "../core/proto.h"
+#include "kernex.h"
 
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -35,8 +35,8 @@
 #define KX_ELF64_R_SYM(i)  ((uint32_t)((i) >> 32))
 #define KX_ELF64_R_TYPE(i) ((uint32_t)((i) & 0xffffffffULL))
 
-#define KCFI_INIT_DEFAULT  0x36b1c5a6U
-#define KCFI_INIT_NORM_INT 0x6fbb3035U
+#define KCFI_INIT_DEFAULT  0x36b1c5a6U /* Linux 6.1+ default KCFI */
+#define KCFI_INIT_NORM_INT 0x6fbb3035U /* Linux 6.6+/6.12 CONFIG_CFI_ICALL_NORMALIZE_INTEGERS */
 
 typedef struct {
 	uint8_t e_ident[KX_EI_NIDENT];
@@ -83,7 +83,7 @@ typedef struct {
 	int64_t r_addend;
 } kx_elf64_rela_t;
 
-struct elf_view {
+struct kx_elf_view {
 	const uint8_t *buf;
 	size_t len;
 	const kx_elf64_ehdr_t *eh;
@@ -129,10 +129,35 @@ struct kx_load_opts {
 	int verbose;               /* 1 = log diagnostic steps to stderr */
 };
 
-int kx_elf_view_init(const uint8_t *buf, size_t len, struct elf_view *v);
-int kx_elf_find_sec(const struct elf_view *v, const char *name);
-int kx_elf_find_rela_for_sec(const struct elf_view *v, int target_sec_idx);
-const char *kx_elf_sym_name(const struct elf_view *v, uint32_t sym_idx);
+struct kx_cli_args {
+	struct kx_load_opts load_opts;
+	int do_status;
+	int do_unload;
+	int do_help;
+	int keep_ko;
+	int app_argc;
+	char **app_argv;
+};
+
+struct kx_run_ops {
+	int (*load_gz)(const uint8_t *gz_buf, size_t gz_len, const struct kx_load_opts *opts);
+	int (*unload_ko)(const char *module_name, const struct kx_load_opts *opts);
+	int (*print_status)(int concise);
+	kx_app_main_fn_t app_main;
+	kx_app_exit_fn_t app_exit;
+	int install_handlers;
+};
+
+void kx_cli_print_help(const char *prog, const char *mod_name, int pure_module);
+int kx_cli_parse(
+	int argc, char **argv, int pure_module, struct kx_cli_args *out, const char **out_bad_arg);
+int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops);
+int kx_cortex_main(int argc, char **argv);
+
+int kx_elf_view_init(const uint8_t *buf, size_t len, struct kx_elf_view *v);
+int kx_elf_find_sec(const struct kx_elf_view *v, const char *name);
+int kx_elf_find_rela_for_sec(const struct kx_elf_view *v, int target_sec_idx);
+const char *kx_elf_sym_name(const struct kx_elf_view *v, uint32_t sym_idx);
 const char *kx_modinfo_find(const uint8_t *sec, size_t len, const char *key_eq,
 	size_t *out_entry_off, size_t *out_entry_len);
 int kx_read_u32_le(const uint8_t *p, uint32_t *out);

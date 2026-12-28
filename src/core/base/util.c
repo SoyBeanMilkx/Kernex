@@ -1,7 +1,6 @@
 #include "base.h"
 
 #ifdef KX_HOST_TEST
-#include <stdlib.h>
 #include <time.h>
 #endif
 
@@ -181,84 +180,4 @@ uint64_t kx_generate_token(uint64_t seed) {
 	if (x == 0)
 		x = 0x58454e52454b0001ULL;
 	return x;
-}
-
-void *kx_alloc_exec_mem(uint64_t size, uint32_t *out_kind) {
-#ifdef KX_HOST_TEST
-	void *p = calloc(1, (size_t)size);
-	if (out_kind)
-		*out_kind = KX_HUB_ALLOC_MODULE_ALLOC;
-	return p;
-#else
-	if (g_kx_hub.ksyms.execmem_alloc) {
-		void *p = g_kx_hub.ksyms.execmem_alloc(0, size);
-		if (p) {
-			if (out_kind)
-				*out_kind = KX_HUB_ALLOC_EXECMEM;
-			return p;
-		}
-	}
-	if (g_kx_hub.ksyms.module_alloc) {
-		void *p = g_kx_hub.ksyms.module_alloc(size);
-		if (p) {
-			if (out_kind)
-				*out_kind = KX_HUB_ALLOC_MODULE_ALLOC;
-			return p;
-		}
-	}
-	return NULL;
-#endif
-}
-
-void kx_free_exec_mem(void *ptr, uint32_t kind) {
-	if (!ptr)
-		return;
-#ifdef KX_HOST_TEST
-	(void)kind;
-	free(ptr);
-#else
-	if (kind == KX_HUB_ALLOC_EXECMEM && g_kx_hub.ksyms.execmem_free) {
-		g_kx_hub.ksyms.execmem_free(ptr);
-		return;
-	}
-	if (g_kx_hub.ksyms.vfree)
-		g_kx_hub.ksyms.vfree(ptr);
-#endif
-}
-
-int kx_set_mem_rw(uint64_t addr, uint64_t size) {
-#ifdef KX_HOST_TEST
-	(void)addr;
-	(void)size;
-	return 0;
-#else
-	uint64_t pg = g_kx_hub.page_size ? g_kx_hub.page_size : 4096U;
-	uint64_t aligned = KX_ALIGN_DOWN(addr, pg);
-	int npages = (int)((KX_ALIGN_UP(addr + size, pg) - aligned) / pg);
-	if (g_kx_hub.ksyms.set_memory_rw)
-		return g_kx_hub.ksyms.set_memory_rw(aligned, npages);
-	return 0;
-#endif
-}
-
-int kx_set_mem_rx(uint64_t addr, uint64_t size) {
-#ifdef KX_HOST_TEST
-	(void)addr;
-	(void)size;
-	return 0;
-#else
-	uint64_t pg = g_kx_hub.page_size ? g_kx_hub.page_size : 4096U;
-	uint64_t aligned = KX_ALIGN_DOWN(addr, pg);
-	int npages = (int)((KX_ALIGN_UP(addr + size, pg) - aligned) / pg);
-	int rc = 0;
-	if (g_kx_hub.ksyms.set_memory_ro)
-		rc = g_kx_hub.ksyms.set_memory_ro(aligned, npages);
-	if (g_kx_hub.ksyms.set_memory_x) {
-		int rc2 = g_kx_hub.ksyms.set_memory_x(aligned, npages);
-		if (rc == 0)
-			rc = rc2;
-	}
-	kx_flush_icache_range(addr, addr + size);
-	return rc;
-#endif
 }

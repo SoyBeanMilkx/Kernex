@@ -1,6 +1,11 @@
 #ifndef KERNEX_H
 #define KERNEX_H
 
+#define KX_ABI_MAJOR 1
+#define KX_ABI_MINOR 0
+
+#ifndef __ASSEMBLER__
+
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 1 && !defined(KX_FREESTANDING)
 #include <stddef.h>
 #include <stdint.h>
@@ -79,8 +84,6 @@ typedef struct {
 #define KX_SPINLOCK_INIT {0}
 
 #define KX_API_MAGIC 0x58454E52454B584BULL
-#define KX_ABI_MAJOR 1U
-#define KX_ABI_MINOR 0U
 
 #define KX_MAX_CLIENTS     32U
 #define KX_MAX_CLIENT_NAME 32U
@@ -537,6 +540,8 @@ int kx_user_print_status(int concise);
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif
 
 #endif

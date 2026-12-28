@@ -25,7 +25,10 @@ static void sync_task_struct_hw(uint64_t task_ptr) {
 			*(const volatile uint64_t *)(uintptr_t)(task_ptr +
 								(uint64_t)g_kx_hub.offs.task_stack);
 		if (stack_ptr) {
-			next_regs = (struct kx_pt_regs *)(uintptr_t)(stack_ptr + 16384ULL -
+			uint64_t tsz = g_kx_hub.offs.thread_size
+					       ? (uint64_t)g_kx_hub.offs.thread_size
+					       : 16384ULL;
+			next_regs = (struct kx_pt_regs *)(uintptr_t)(stack_ptr + tsz -
 								     (uint64_t)g_kx_hub.offs
 									     .pt_regs_size);
 		}
@@ -80,55 +83,31 @@ static void on_sched_tail_after(struct kx_hook_args *args) {
 int32_t kx_hwbp_install_hooks(void) {
 	kx_memset(&g_hwbp_hooks, 0, sizeof(g_hwbp_hooks));
 
-	uint64_t bp_addr = g_kx_hub.ksyms.breakpoint_handler_addr;
-	if (!bp_addr)
-		bp_addr = kx_kallsyms_lookup("breakpoint_handler");
+	const struct kx_ksyms *k = &g_kx_hub.ksyms;
+	if (k->breakpoint_handler_addr)
+		kx_hook_add_impl(KX_CLIENT_ID_HUB, k->breakpoint_handler_addr, on_bp_before, NULL,
+			NULL, &g_hwbp_hooks.h_bp);
+	if (k->watchpoint_handler_addr)
+		kx_hook_add_impl(KX_CLIENT_ID_HUB, k->watchpoint_handler_addr, on_wp_before, NULL,
+			NULL, &g_hwbp_hooks.h_wp);
+	if (k->single_step_handler_addr)
+		kx_hook_add_impl(KX_CLIENT_ID_HUB, k->single_step_handler_addr, on_ss_before, NULL,
+			NULL, &g_hwbp_hooks.h_ss);
 
-	uint64_t wp_addr = g_kx_hub.ksyms.watchpoint_handler_addr;
-	if (!wp_addr)
-		wp_addr = kx_kallsyms_lookup("watchpoint_handler");
-
-	uint64_t ss_addr = g_kx_hub.ksyms.single_step_handler_addr;
-	if (!ss_addr)
-		ss_addr = kx_kallsyms_lookup("single_step_handler");
-
-	uint64_t sw_addr = g_kx_hub.ksyms.hw_bp_switch_addr;
-	int sw_is_hw_bp_switch = 1;
-	if (!sw_addr) {
-		sw_addr = kx_kallsyms_lookup("hw_breakpoint_thread_switch");
-		if (!sw_addr) {
-			sw_addr = kx_kallsyms_lookup("__switch_to");
-			sw_is_hw_bp_switch = 0;
-		}
-	}
-
-	uint64_t st_addr = g_kx_hub.ksyms.schedule_tail_addr;
-	if (!st_addr)
-		st_addr = kx_kallsyms_lookup("schedule_tail");
-
-	if (bp_addr)
-		kx_hook_add_impl(
-			KX_CLIENT_ID_HUB, bp_addr, on_bp_before, NULL, NULL, &g_hwbp_hooks.h_bp);
-	if (wp_addr)
-		kx_hook_add_impl(
-			KX_CLIENT_ID_HUB, wp_addr, on_wp_before, NULL, NULL, &g_hwbp_hooks.h_wp);
-	if (ss_addr)
-		kx_hook_add_impl(
-			KX_CLIENT_ID_HUB, ss_addr, on_ss_before, NULL, NULL, &g_hwbp_hooks.h_ss);
-
-	if (sw_addr) {
-		if (sw_is_hw_bp_switch) {
-			kx_hook_add_impl(KX_CLIENT_ID_HUB, sw_addr, NULL, on_hw_bp_switch_after,
-				NULL, &g_hwbp_hooks.h_switch);
+	if (k->hw_bp_switch_addr) {
+		if (!k->hw_bp_switch_is_raw) {
+			kx_hook_add_impl(KX_CLIENT_ID_HUB, k->hw_bp_switch_addr, NULL,
+				on_hw_bp_switch_after, NULL, &g_hwbp_hooks.h_switch);
 		} else {
-			kx_hook_add_impl(KX_CLIENT_ID_HUB, sw_addr, on_switch_to_before, NULL, NULL,
-				&g_hwbp_hooks.h_switch);
+			/* LTO/inlined fallback: __switch_to(prev, next) */
+			kx_hook_add_impl(KX_CLIENT_ID_HUB, k->hw_bp_switch_addr,
+				on_switch_to_before, NULL, NULL, &g_hwbp_hooks.h_switch);
 		}
 	}
 
-	if (st_addr)
-		kx_hook_add_impl(KX_CLIENT_ID_HUB, st_addr, NULL, on_sched_tail_after, NULL,
-			&g_hwbp_hooks.h_sched_tail);
+	if (k->schedule_tail_addr)
+		kx_hook_add_impl(KX_CLIENT_ID_HUB, k->schedule_tail_addr, NULL, on_sched_tail_after,
+			NULL, &g_hwbp_hooks.h_sched_tail);
 
 	return KX_OK;
 }

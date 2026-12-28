@@ -1,13 +1,6 @@
 #ifndef KERNEX_CTRL_H
 #define KERNEX_CTRL_H
 
-#define KX_HUB_MAGIC_VAL 0x4255485F584B3031
-#define KX_ABI_MAJOR_VAL 1
-#define KX_ABI_MINOR_VAL 0
-#define KX_HUB_HDR_SIZE  48
-
-#ifndef __ASSEMBLER__
-
 #include "core.h"
 
 #if !defined(KX_HOST_TEST)
@@ -43,10 +36,12 @@ struct kx_rpc_mgr {
 	struct kx_rpc_entry entries[KX_MAX_RPC_HANDLERS];
 };
 
+struct kx_api *kx_hub_bootstrap(const struct kx_boot_blob *boot,
+	const struct kx_hub_alloc_desc *alloc, const char *first_client_name,
+	uint32_t *out_first_client_id, int32_t *out_err);
+
 #if !defined(KX_HOST_TEST)
 #pragma GCC visibility pop
-#endif
-
 #endif
 
 #endif

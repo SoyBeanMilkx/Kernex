@@ -2,56 +2,6 @@
 
 struct kx_hwbp_mgr g_hwbp;
 
-#ifdef KX_HOST_TEST
-static struct kx_test_dbg_state g_test_dbg = {.brp_caps = 6, .wrp_caps = 4};
-
-void kx_test_dbg_reset(uint32_t brps, uint32_t wrps) {
-	kx_memset(&g_test_dbg, 0, sizeof(g_test_dbg));
-	g_test_dbg.brp_caps = brps;
-	g_test_dbg.wrp_caps = wrps;
-}
-
-const struct kx_test_dbg_state *kx_test_dbg_get_state(void) {
-	return &g_test_dbg;
-}
-
-void kx_dbg_probe_caps_local(uint32_t *out_brps, uint32_t *out_wrps) {
-	*out_brps = g_test_dbg.brp_caps;
-	*out_wrps = g_test_dbg.wrp_caps;
-}
-
-void kx_dbg_write_brp(uint32_t idx, uint64_t bvr, uint64_t bcr) {
-	if (idx < KX_MAX_HWBP_BRP) {
-		g_test_dbg.bvr[idx] = bvr;
-		g_test_dbg.bcr[idx] = bcr;
-	}
-}
-
-void kx_dbg_write_wrp(uint32_t idx, uint64_t wvr, uint64_t wcr) {
-	if (idx < KX_MAX_HWBP_WRP) {
-		g_test_dbg.wvr[idx] = wvr;
-		g_test_dbg.wcr[idx] = wcr;
-	}
-}
-
-uint64_t kx_dbg_read_mdscr(void) {
-	return g_test_dbg.mdscr;
-}
-
-void kx_dbg_write_mdscr(uint64_t val) {
-	g_test_dbg.mdscr = val;
-}
-
-int32_t kx_hwbp_install_hooks(void) {
-	g_test_dbg.hooks_install_calls++;
-	return KX_OK;
-}
-
-void kx_hwbp_remove_hooks(void) {
-	g_test_dbg.hooks_remove_calls++;
-}
-#endif
-
 static int encode_watchpoint(
 	uint64_t va, uint32_t len, uint32_t type, uint64_t *out_wvr, uint64_t *out_wcr) {
 	if (len == 0U || (type & KX_WP_RW) == 0U)
@@ -482,6 +432,8 @@ uint32_t kx_hwbp_reclaim_client(uint32_t client_id) {
 
 void kx_hwbp_count_client(uint32_t client_id, uint32_t *brp, uint32_t *wrp, uint32_t *ss) {
 	uint32_t b = 0, w = 0, s = 0;
+	uint64_t irq = 0;
+	kx_spin_lock_irqsave_impl(&g_hwbp.lock, &irq);
 	for (uint32_t i = 0; i < g_hwbp.num_brp; i++)
 		if (g_hwbp.brps[i].in_use && g_hwbp.brps[i].client_id == client_id)
 			b++;
@@ -491,6 +443,7 @@ void kx_hwbp_count_client(uint32_t client_id, uint32_t *brp, uint32_t *wrp, uint
 	for (uint32_t i = 0; i < KX_MAX_SS_TASKS; i++)
 		if (g_hwbp.ss[i].in_use && g_hwbp.ss[i].client_id == client_id)
 			s++;
+	kx_spin_unlock_irqrestore_impl(&g_hwbp.lock, irq);
 	if (brp)
 		*brp = b;
 	if (wrp)
@@ -503,7 +456,13 @@ void kx_hwbp_fill_stats(struct kx_status_snapshot *snap) {
 	uint32_t n = 0;
 	uint32_t brp_used = 0;
 	uint32_t wrp_used = 0;
+	uint32_t brp_total = 0;
+	uint32_t wrp_total = 0;
+	uint64_t irq = 0;
 
+	kx_spin_lock_irqsave_impl(&g_hwbp.lock, &irq);
+	brp_total = g_hwbp.num_brp;
+	wrp_total = g_hwbp.num_wrp;
 	for (uint32_t i = 0; i < g_hwbp.num_brp; i++) {
 		if (!g_hwbp.brps[i].in_use)
 			continue;
@@ -536,10 +495,11 @@ void kx_hwbp_fill_stats(struct kx_status_snapshot *snap) {
 			n++;
 		}
 	}
+	kx_spin_unlock_irqrestore_impl(&g_hwbp.lock, irq);
 
 	snap->num_hwbp_slots = n;
 	snap->summary.brp_used = brp_used;
-	snap->summary.brp_total = g_hwbp.num_brp;
+	snap->summary.brp_total = brp_total;
 	snap->summary.wrp_used = wrp_used;
-	snap->summary.wrp_total = g_hwbp.num_wrp;
+	snap->summary.wrp_total = wrp_total;
 }

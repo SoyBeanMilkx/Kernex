@@ -1,12 +1,12 @@
-#include "ctrl.h"
+#include "proto.h"
 
 	.section .kx_hdr, "ax", @progbits
 	.align 3
 	.global kx_hub_header
 kx_hub_header:
-	.quad KX_HUB_MAGIC_VAL
-	.hword KX_ABI_MAJOR_VAL
-	.hword KX_ABI_MINOR_VAL
+	.quad KX_HUB_MAGIC
+	.hword KX_ABI_MAJOR
+	.hword KX_ABI_MINOR
 	.word KX_HUB_HDR_SIZE
 	.word __kx_text_size
 	.word __kx_data_offset

@@ -43,6 +43,7 @@ struct kx_kern_offsets {
 	int32_t cred_uid;           /* cred->uid (kuid_t) */
 	int32_t cred_euid;          /* cred->euid */
 	int32_t cred_cap_effective; /* cred->cap_effective (kernel_cap_t, 8B) */
+	uint32_t thread_size;       /* arm64 THREAD_SIZE */
 	int32_t valid;
 };
 
@@ -79,6 +80,7 @@ struct kx_ksyms {
 	uint64_t single_step_handler_addr;
 	uint64_t hw_bp_switch_addr;
 	uint64_t schedule_tail_addr;
+	uint32_t hw_bp_switch_is_raw;
 };
 
 struct kx_hub_state {
@@ -111,12 +113,13 @@ uint64_t kx_get_current_task(void);
 uint64_t kx_read_cntvct(void);
 uint64_t kx_generate_token(uint64_t seed);
 
+void kx_kabi_resolve_syms(const struct kx_boot_blob *boot);
+void kx_kabi_init_offsets(void);
 void *kx_alloc_exec_mem(uint64_t size, uint32_t *out_kind);
 void kx_free_exec_mem(void *ptr, uint32_t kind);
 int kx_set_mem_rw(uint64_t addr, uint64_t size);
 int kx_set_mem_rx(uint64_t addr, uint64_t size);
 
-void kx_kutil_init_offsets(void);
 uint32_t kx_kutil_current_uid(void);
 int32_t kx_kutil_current_tid(void);
 int32_t kx_kutil_current_tgid(void);
@@ -153,25 +156,6 @@ uint64_t kx_pgtable_phys_impl(uint64_t pgd_virt, uint64_t va);
 uint64_t kx_virt_to_phys_impl(uint64_t va);
 uint64_t kx_phys_to_virt_impl(uint64_t pa);
 
-#define KX_MAX_PATCH_INSNS 6U
-#define KX_TRAMP_MAX_INSNS 64U
-
-struct kx_reloc_result {
-	uint32_t orig_insns[KX_MAX_PATCH_INSNS];
-	uint32_t patch_insns[KX_MAX_PATCH_INSNS];
-	uint32_t patch_count;        /* Number of instructions patched at target */
-	uint32_t patch_offset_insns; /* 0 or 1 (if preserving BTI at offset 0) */
-	uint32_t tramp_insns[KX_TRAMP_MAX_INSNS];
-	uint32_t tramp_count; /* Instructions emitted for relocated origin */
-	uint32_t has_entry_bti;
-	uint32_t has_entry_pac;
-	uint32_t scratch_reg; /* 17 or 16 */
-};
-
-int32_t kx_arm64_reloc_prologue(uint64_t target_addr, const uint32_t *orig_code,
-	uint32_t orig_avail_insns, uint32_t target_func_size, uint64_t hook_stub_addr,
-	uint64_t origin_tramp_addr, struct kx_reloc_result *out);
-
 int32_t kx_hook_subsystem_init(void);
 void kx_hook_subsystem_fini(void);
 int32_t kx_hook_has_blocked_inflight(void);
@@ -189,10 +173,6 @@ uint32_t kx_hook_reclaim_client(uint32_t client_id);
 void kx_hook_fill_stats(struct kx_status_snapshot *snap);
 uint32_t kx_hook_count_client(uint32_t client_id);
 
-void kx_hook_common_entry(void);
-void kx_hook_invoke_origin(uint64_t origin_addr, struct kx_hook_args *args);
-void kx_hook_dispatch_c(uint32_t slot_idx, struct kx_hook_args *args);
-
 int32_t kx_hwbp_subsystem_init(void);
 void kx_hwbp_subsystem_fini(void);
 int32_t kx_hwbp_caps_impl(uint32_t *out_brp, uint32_t *out_wrp);
@@ -206,20 +186,6 @@ int32_t kx_ss_disable_impl(uint32_t client_id, uint64_t handle);
 uint32_t kx_hwbp_reclaim_client(uint32_t client_id);
 void kx_hwbp_fill_stats(struct kx_status_snapshot *snap);
 void kx_hwbp_count_client(uint32_t client_id, uint32_t *brp, uint32_t *wrp, uint32_t *ss);
-
-void kx_dbg_probe_caps_local(uint32_t *out_brps, uint32_t *out_wrps);
-void kx_dbg_write_brp(uint32_t idx, uint64_t bvr, uint64_t bcr);
-void kx_dbg_write_wrp(uint32_t idx, uint64_t wvr, uint64_t wcr);
-uint64_t kx_dbg_read_mdscr(void);
-void kx_dbg_write_mdscr(uint64_t val);
-
-void kx_hwbp_on_switch_to(
-	uint64_t next_mm, int32_t next_tgid, int32_t next_tid, struct kx_pt_regs *next_regs);
-int32_t kx_hwbp_on_breakpoint(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
-int32_t kx_hwbp_on_watchpoint(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
-int32_t kx_hwbp_on_single_step(uint64_t addr, uint64_t esr, struct kx_pt_regs *regs);
-int32_t kx_hwbp_install_hooks(void);
-void kx_hwbp_remove_hooks(void);
 
 int32_t kx_rpc_subsystem_init(void);
 void kx_rpc_subsystem_fini(void);

@@ -116,9 +116,7 @@ struct fuzzy_ctx {
 	uint64_t found_addr;
 };
 
-#ifdef KX_HOST_TEST
-typedef uint64_t (*kx_test_p2v_fn_t)(uint64_t pa);
-#endif
+uint64_t kx_kutil_current_cap_eff(void);
 
 #if !defined(KX_HOST_TEST)
 #pragma GCC visibility pop

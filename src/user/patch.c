@@ -12,7 +12,7 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 		donor->cfi_mode != KX_DONOR_CFI_KCFI_CUSTOM)
 		return 0;
 
-	struct elf_view v;
+	struct kx_elf_view v;
 	if (kx_elf_view_init(buf, len, &v) != 0)
 		return -ENOEXEC;
 
@@ -62,9 +62,12 @@ static int patch_kcfi_hashes(uint8_t *buf, size_t len, const struct kx_donor_inf
 		kx_read_u32_le(hash_slot, &cur_hash);
 
 		if (donor->cfi_mode == KX_DONOR_CFI_KCFI_NORM_INT) {
+			/* Linux 6.6+/6.12: rewrite default KCFI hash to normalize-integers hash
+			 */
 			if (cur_hash == ent.default_hash)
 				kx_write_u32_le(hash_slot, ent.norm_hash);
 		} else if (donor->cfi_mode == KX_DONOR_CFI_KCFI_CUSTOM && sname) {
+			/* Custom KCFI build: clone donor init/exit preamble directly */
 			if (strcmp(sname, "init_module") == 0 && donor->donor_init_kcfi_hash)
 				kx_write_u32_le(hash_slot, donor->donor_init_kcfi_hash);
 			else if (strcmp(sname, "cleanup_module") == 0 &&
@@ -82,7 +85,7 @@ int kx_elf_prepare_ko(const uint8_t *in_buf, size_t in_len, const struct kx_dono
 	if (!in_buf || in_len < sizeof(kx_elf64_ehdr_t) || !out_buf || !out_len)
 		return -EINVAL;
 
-	struct elf_view v;
+	struct kx_elf_view v;
 	int rc = kx_elf_view_init(in_buf, in_len, &v);
 	if (rc != 0)
 		return rc;
@@ -213,6 +216,8 @@ int kx_elf_prepare_ko(const uint8_t *in_buf, size_t in_len, const struct kx_dono
 				} else if (strcmp(sname, "cleanup_module") == 0) {
 					relas[i].r_offset = donor->this_module_exit_off;
 				} else if (strcmp(sname, "__cfi_check") == 0) {
+					/* Linux 5.10-5.15 LTO-CFI keeps rela; 6.1+ KCFI clears it
+					 */
 					if (donor->has_cfi_check) {
 						relas[i].r_offset =
 							donor->this_module_cfi_check_off;
