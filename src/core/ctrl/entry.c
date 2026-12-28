@@ -31,15 +31,6 @@ static void populate_api_vtable(void) {
 	a->hook_set_enabled = kx_hook_set_enabled_impl;
 	a->hook_replace = kx_hook_replace_impl;
 
-	a->hwbp_caps = kx_hwbp_caps_impl;
-	a->hwbp_probe_cpu = kx_hwbp_probe_cpu_impl;
-	a->brp_alloc = kx_brp_alloc_impl;
-	a->brp_free = kx_brp_free_impl;
-	a->wrp_alloc = kx_wrp_alloc_impl;
-	a->wrp_free = kx_wrp_free_impl;
-	a->ss_enable = kx_ss_enable_impl;
-	a->ss_disable = kx_ss_disable_impl;
-
 	a->rpc_register = kx_rpc_register_impl;
 	a->rpc_unregister = kx_rpc_unregister_impl;
 	a->auth_check = kx_kutil_auth_check;
@@ -58,12 +49,6 @@ static void populate_api_vtable(void) {
 	a->btf_func_info = kx_btf_func_info_impl;
 	a->btf_enum_value = kx_btf_enum_value_impl;
 
-	a->pgtable_info = kx_pgtable_info_impl;
-	a->pgtable_entry = kx_pgtable_entry_impl;
-	a->pgtable_phys = kx_pgtable_phys_impl;
-	a->virt_to_phys = kx_virt_to_phys_impl;
-	a->phys_to_virt = kx_phys_to_virt_impl;
-
 	a->copy_from_user = kx_kutil_copy_from_user;
 	a->copy_to_user = kx_kutil_copy_to_user;
 	a->copy_from_user_nofault = kx_kutil_copy_from_user_nofault;
@@ -71,11 +56,10 @@ static void populate_api_vtable(void) {
 	a->free = kx_kutil_free;
 	a->spin_lock_irqsave = kx_spin_lock_irqsave_impl;
 	a->spin_unlock_irqrestore = kx_spin_unlock_irqrestore_impl;
-	a->log = kx_kutil_log;
+	a->log_raw = kx_kutil_log_raw;
 }
 
 void kx_hub_teardown_all(void) {
-	kx_hwbp_subsystem_fini();
 	kx_rpc_subsystem_fini();
 	kx_hook_subsystem_fini();
 	kx_btf_reset();
@@ -106,9 +90,6 @@ struct kx_api *kx_hub_bootstrap(const struct kx_boot_blob *boot,
 	}
 
 	kx_kabi_init_offsets();
-
-	kx_pgtable_init();
-
 	kx_client_subsystem_init();
 
 	int32_t rc = kx_hook_subsystem_init();
@@ -119,18 +100,8 @@ struct kx_api *kx_hub_bootstrap(const struct kx_boot_blob *boot,
 		return NULL;
 	}
 
-	rc = kx_hwbp_subsystem_init();
-	if (rc != KX_OK) {
-		kx_hook_subsystem_fini();
-		kx_btf_reset();
-		if (out_err)
-			*out_err = rc;
-		return NULL;
-	}
-
 	rc = kx_rpc_subsystem_init();
 	if (rc != KX_OK) {
-		kx_hwbp_subsystem_fini();
 		kx_hook_subsystem_fini();
 		kx_btf_reset();
 		if (out_err)

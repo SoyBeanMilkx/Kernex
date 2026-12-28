@@ -55,13 +55,6 @@ int32_t kx_kutil_current_tgid(void) {
 	return *(const volatile int32_t *)(uintptr_t)(task + (uint64_t)g_kx_hub.offs.task_tgid);
 }
 
-uint64_t kx_kutil_current_mm(void) {
-	uint64_t task = kx_get_current_task();
-	if (!task || g_kx_hub.offs.task_mm < 0)
-		return 0;
-	return *(const volatile uint64_t *)(uintptr_t)(task + (uint64_t)g_kx_hub.offs.task_mm);
-}
-
 uint64_t kx_kutil_time_ns(void) {
 	if (g_kx_hub.ksyms.ktime_get_ns)
 		return g_kx_hub.ksyms.ktime_get_ns();
@@ -129,9 +122,16 @@ void kx_kutil_free(void *ptr, uint32_t flags) {
 	}
 }
 
-void kx_kutil_log(uint32_t level, const char *fmt, ...) {
+void kx_kutil_log_raw(uint32_t level, const char *fmt, uint64_t a0, uint64_t a1, uint64_t a2,
+	uint64_t a3, uint64_t a4, uint64_t a5) {
 	(void)level;
 	if (!g_kx_hub.ksyms.printk || !fmt)
+		return;
+	g_kx_hub.ksyms.printk(fmt, a0, a1, a2, a3, a4, a5);
+}
+
+void kx_kutil_log(uint32_t level, const char *fmt, ...) {
+	if (!fmt)
 		return;
 	__builtin_va_list ap;
 	__builtin_va_start(ap, fmt);
@@ -142,6 +142,6 @@ void kx_kutil_log(uint32_t level, const char *fmt, ...) {
 	uint64_t a4 = __builtin_va_arg(ap, uint64_t);
 	uint64_t a5 = __builtin_va_arg(ap, uint64_t);
 	__builtin_va_end(ap);
-	g_kx_hub.ksyms.printk(fmt, a0, a1, a2, a3, a4, a5);
+	kx_kutil_log_raw(level, fmt, a0, a1, a2, a3, a4, a5);
 }
 #endif

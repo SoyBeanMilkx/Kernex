@@ -10,7 +10,7 @@ struct kx_boot_blob __kx_boot_blob KX_USED KX_SECTION(".kx_boot") = {
 
 KX_WEAK const kx_client_exit_fn_t __kx_mod_exit = NULL;
 
-void kx_sdk_memset(void *dst, int c, size_t n) {
+static void fill_bytes(void *dst, int c, size_t n) {
 	uint8_t *d = (uint8_t *)dst;
 	while (n--)
 		*d++ = (uint8_t)c;
@@ -29,7 +29,7 @@ KX_WEAK void *memcpy(void *dst, const void *src, size_t n) {
 }
 
 KX_WEAK void *memset(void *dst, int c, size_t n) {
-	kx_sdk_memset(dst, c, n);
+	fill_bytes(dst, c, n);
 	return dst;
 }
 
@@ -87,13 +87,13 @@ static int32_t try_attach_existing_hub(sdk_prctl_t prctl_fn, const char *client_
 
 	for (int attempt = 0; attempt < 16; attempt++) {
 		struct kx_kern_attach_req req;
-		kx_sdk_memset(&req, 0, sizeof(req));
+		fill_bytes(&req, 0, sizeof(req));
 		req.name = client_name;
 		req.abi_major = KX_ABI_MAJOR;
 		req.abi_minor = KX_ABI_MINOR;
 
 		struct kx_pt_regs regs;
-		kx_sdk_memset(&regs, 0, sizeof(regs));
+		fill_bytes(&regs, 0, sizeof(regs));
 		regs.regs[0] = (uint64_t)KX_PRCTL_ATTACH_KERN;
 		regs.regs[1] = KX_PRCTL_COOKIE;
 		regs.regs[2] = (uint64_t)(uintptr_t)&req;
@@ -195,7 +195,7 @@ static int32_t materialize_new_hub(const struct kx_boot_blob *boot, const char *
 	resolve_boot_mem_ops(boot, &ops);
 
 	struct kx_hub_alloc_desc alloc;
-	kx_sdk_memset(&alloc, 0, sizeof(alloc));
+	fill_bytes(&alloc, 0, sizeof(alloc));
 
 	void *hub_mem = boot_alloc_hub_mem(&ops, hdr.total_size, &alloc);
 	if (!hub_mem)
@@ -213,7 +213,7 @@ static int32_t materialize_new_hub(const struct kx_boot_blob *boot, const char *
 	if (ops.set_rw)
 		ops.set_rw(alloc.base, total_pages);
 
-	kx_sdk_memset(hub_mem, 0, hdr.total_size);
+	fill_bytes(hub_mem, 0, hdr.total_size);
 	size_t copy_len = (blob_len <= hdr.total_size) ? blob_len : hdr.total_size;
 	copy_bytes(hub_mem, __kx_hub_blob_start, copy_len);
 
@@ -262,12 +262,6 @@ static void free_hub_from_host(const struct kx_hub_teardown_info *td) {
 	}
 }
 
-static void probe_hwbp_on_cpu(void *udata) {
-	const struct kx_api *api = (const struct kx_api *)udata;
-	if (api && api->hwbp_probe_cpu)
-		api->hwbp_probe_cpu();
-}
-
 static int module_init_impl(const char *mod_name, kx_client_init_fn_t init_fn) {
 	if (!mod_name || !mod_name[0])
 		return -KX_EINVAL;
@@ -287,7 +281,6 @@ static int module_init_impl(const char *mod_name, kx_client_init_fn_t init_fn) {
 
 	const struct kx_api *api = NULL;
 	uint32_t cid = 0;
-	int bootstrapped_new = 0;
 
 	int32_t rc = try_attach_existing_hub(prctl_fn, mod_name, &api, &cid);
 	if (rc == -KX_EPROTO || rc == -KX_ENOSPC)
@@ -297,24 +290,18 @@ static int module_init_impl(const char *mod_name, kx_client_init_fn_t init_fn) {
 		rc = materialize_new_hub(&__kx_boot_blob, mod_name, &api, &cid);
 		if (rc != KX_OK)
 			return (int)rc;
-		bootstrapped_new = 1;
 	}
 
 	g_self_client.api = api;
 	g_self_client.client_id = cid;
 	g_self_client.flags = 0U;
 	g_self_client.name = mod_name;
-	kx_cfi_bridge_reset();
-
-	if (bootstrapped_new)
-		kx_on_each_cpu(probe_hwbp_on_cpu, (void *)api, 1);
 
 	if (init_fn) {
 		int u_rc = init_fn(&g_self_client);
 		if (u_rc != 0) {
-			kx_cfi_bridge_drain_all();
 			struct kx_hub_teardown_info td;
-			kx_sdk_memset(&td, 0, sizeof(td));
+			fill_bytes(&td, 0, sizeof(td));
 			api->client_detach(cid, &td);
 			g_self_client.api = NULL;
 			g_self_client.client_id = 0;
@@ -333,13 +320,11 @@ static void module_exit_impl(kx_client_exit_fn_t exit_fn) {
 	if (exit_fn)
 		exit_fn(&g_self_client);
 
-	kx_cfi_bridge_drain_all();
-
 	const struct kx_api *api = g_self_client.api;
 	uint32_t cid = g_self_client.client_id;
 
 	struct kx_hub_teardown_info td;
-	kx_sdk_memset(&td, 0, sizeof(td));
+	fill_bytes(&td, 0, sizeof(td));
 	api->client_detach(cid, &td);
 
 	g_self_client.api = NULL;

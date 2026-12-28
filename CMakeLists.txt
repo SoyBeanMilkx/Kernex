@@ -66,10 +66,8 @@ function(kx_compile out_var cc subdir)
     cmake_parse_arguments(A "" "" "FLAGS;DEPS;SRCS" ${ARGN})
     set(_objs "")
     foreach(_src IN LISTS A_SRCS)
-        get_filename_component(_stem "${_src}" NAME_WE)
-        get_filename_component(_ext  "${_src}" LAST_EXT)
-        string(REPLACE "." "" _ext "${_ext}")
-        set(_obj "${B}/obj/${subdir}/${_stem}_${_ext}.o")
+        string(REPLACE "/" "__" _flat "${_src}")
+        set(_obj "${B}/obj/${subdir}/${_flat}.o")
         set(_dep "${_obj}.d")
         add_custom_command(
             OUTPUT "${_obj}"
@@ -87,10 +85,9 @@ endfunction()
 kx_compile(CORE_OBJS "${KCC}" core
     FLAGS ${CORE_FLAGS}
     SRCS  src/core/base/btf.c src/core/base/kabi.c src/core/base/kern.c
-          src/core/base/ksym.c src/core/base/mmu.c src/core/base/util.c
+          src/core/base/ksym.c src/core/base/util.c
           src/core/ctrl/client.c src/core/ctrl/entry.c src/core/ctrl/entry.S src/core/ctrl/rpc.c
           src/core/hook/chain.c src/core/hook/patch.c src/core/hook/reloc.c src/core/hook/tramp.S
-          src/core/hwbp/regs.S src/core/hwbp/slot.c src/core/hwbp/step.c src/core/hwbp/trap.c
 )
 
 add_custom_command(
@@ -112,7 +109,7 @@ add_custom_command(
 
 kx_compile(SDK_PLAIN_OBJS "${KCC}" sdk
     FLAGS ${SDK_FLAGS}
-    SRCS  src/sdk/boot.c src/sdk/call.c src/sdk/cfi.S src/sdk/stub.c
+    SRCS  src/sdk/api.c src/sdk/boot.c src/sdk/cfi.S src/sdk/stub.c
 )
 
 add_custom_command(
@@ -208,7 +205,6 @@ endfunction()
 
 kx_add_demo(mini)
 kx_add_demo(hook)
-kx_add_demo(hwbp)
 kx_add_demo(probe)
 kx_add_demo(rpc WITH_APP)
 

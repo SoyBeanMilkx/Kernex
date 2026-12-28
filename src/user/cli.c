@@ -4,31 +4,44 @@
 #include <stdio.h>
 #include <string.h>
 
-static int flag_match(const char *arg, const char *kx_flag, const char *plain_flag,
-	const char *short_flag, int allow_plain) {
-	if (strcmp(arg, kx_flag) == 0)
-		return 1;
-	if (allow_plain) {
-		if (plain_flag && strcmp(arg, plain_flag) == 0)
-			return 1;
-		if (short_flag && strcmp(arg, short_flag) == 0)
-			return 1;
+static const struct kx_cli_opt_spec g_cli_opts[] = {
+	{KX_OPT_KEEP, "keep", "-k", NULL, "Load module and keep it resident after exit"},
+	{KX_OPT_UNLOAD, "unload", "-u", NULL, "Unload embedded module from kernel and exit"},
+	{KX_OPT_STATUS, "status", "-s", NULL, "Show live kx_hub status and exit"},
+	{KX_OPT_DONOR, "donor", NULL, "<ko>", "Use explicit donor .ko for ELF cloning"},
+	{KX_OPT_FORCE_PATCH, "force-patch", NULL, NULL,
+		"Force donor cloning even if vermagic matches"},
+	{KX_OPT_VERBOSE, "verbose", "-v", NULL, "Print verbose loader diagnostics"},
+	{KX_OPT_HELP, "help", "-h", NULL, "Show this help and exit"},
+};
+
+static const struct kx_cli_opt_spec *find_opt(const char *arg, int pure_module) {
+	for (size_t i = 0; i < KX_ARRAY_SIZE(g_cli_opts); i++) {
+		const struct kx_cli_opt_spec *opt = &g_cli_opts[i];
+		if (strncmp(arg, "--kx-", 5) == 0 && strcmp(arg + 5, opt->name) == 0)
+			return opt;
+		if (!pure_module)
+			continue;
+		if (strncmp(arg, "--", 2) == 0 && strcmp(arg + 2, opt->name) == 0)
+			return opt;
+		if (opt->short_opt && strcmp(arg, opt->short_opt) == 0)
+			return opt;
 	}
-	return 0;
+	return NULL;
 }
 
 void kx_cli_print_help(const char *prog, const char *mod_name, int pure_module) {
 	const char *p = pure_module ? "--" : "--kx-";
-	fprintf(stderr,
-		"Usage: %s [options] (embedded module: %s)\n"
-		"  %skeep          Load module and keep it resident after exit\n"
-		"  %sunload        Unload '%s' from kernel and exit\n"
-		"  %sstatus        Show live kx_hub status and exit\n"
-		"  %sdonor <ko>    Use explicit donor .ko for ELF cloning\n"
-		"  %sforce-patch   Force donor cloning even if vermagic matches\n"
-		"  %sverbose       Print verbose loader diagnostics\n"
-		"  %shelp          Show this help and exit\n",
-		prog, mod_name, p, p, mod_name, p, p, p, p, p);
+	fprintf(stderr, "Usage: %s [options] (embedded module: %s)\n", prog, mod_name);
+	for (size_t i = 0; i < KX_ARRAY_SIZE(g_cli_opts); i++) {
+		const struct kx_cli_opt_spec *opt = &g_cli_opts[i];
+		char label[40];
+		if (opt->arg_name)
+			snprintf(label, sizeof(label), "%s%s %s", p, opt->name, opt->arg_name);
+		else
+			snprintf(label, sizeof(label), "%s%s", p, opt->name);
+		fprintf(stderr, "  %-20s %s\n", label, opt->desc);
+	}
 }
 
 int kx_cli_parse(
@@ -36,12 +49,9 @@ int kx_cli_parse(
 	if (!out || !out->app_argv || argc < 1 || !argv)
 		return -EINVAL;
 
-	memset(&out->load_opts, 0, sizeof(out->load_opts));
-	out->do_status = 0;
-	out->do_unload = 0;
-	out->do_help = 0;
-	out->keep_ko = 0;
-	out->app_argc = 0;
+	char **app_argv = out->app_argv;
+	memset(out, 0, sizeof(*out));
+	out->app_argv = app_argv;
 	out->app_argv[out->app_argc++] = argv[0];
 	if (out_bad_arg)
 		*out_bad_arg = NULL;
@@ -52,32 +62,44 @@ int kx_cli_parse(
 				out->app_argv[out->app_argc++] = argv[j];
 			break;
 		}
-		if (flag_match(argv[i], "--kx-status", "--status", "-s", pure_module)) {
-			out->do_status = 1;
-		} else if (flag_match(argv[i], "--kx-unload", "--unload", "-u", pure_module)) {
-			out->do_unload = 1;
-		} else if (flag_match(argv[i], "--kx-keep", "--keep", "-k", pure_module)) {
+		const struct kx_cli_opt_spec *opt = find_opt(argv[i], pure_module);
+		if (!opt) {
+			if (pure_module || strncmp(argv[i], "--kx-", 5) == 0) {
+				if (out_bad_arg)
+					*out_bad_arg = argv[i];
+				return -EINVAL;
+			}
+			out->app_argv[out->app_argc++] = argv[i];
+			continue;
+		}
+
+		switch (opt->id) {
+		case KX_OPT_KEEP:
 			out->keep_ko = 1;
-		} else if (flag_match(argv[i], "--kx-verbose", "--verbose", "-v", pure_module)) {
-			out->load_opts.verbose = 1;
-		} else if (flag_match(argv[i], "--kx-force-patch", "--force-patch", NULL,
-				   pure_module)) {
-			out->load_opts.force_patch = 1;
-		} else if (flag_match(argv[i], "--kx-donor", "--donor", NULL, pure_module)) {
+			break;
+		case KX_OPT_UNLOAD:
+			out->do_unload = 1;
+			break;
+		case KX_OPT_STATUS:
+			out->do_status = 1;
+			break;
+		case KX_OPT_DONOR:
 			if (i + 1 >= argc || !argv[i + 1] || !argv[i + 1][0]) {
 				if (out_bad_arg)
 					*out_bad_arg = argv[i];
 				return -EINVAL;
 			}
 			out->load_opts.donor_ko_path = argv[++i];
-		} else if (flag_match(argv[i], "--kx-help", "--help", "-h", pure_module)) {
+			break;
+		case KX_OPT_FORCE_PATCH:
+			out->load_opts.force_patch = 1;
+			break;
+		case KX_OPT_VERBOSE:
+			out->load_opts.verbose = 1;
+			break;
+		case KX_OPT_HELP:
 			out->do_help = 1;
-		} else if (pure_module || strncmp(argv[i], "--kx-", 5) == 0) {
-			if (out_bad_arg)
-				*out_bad_arg = argv[i];
-			return -EINVAL;
-		} else {
-			out->app_argv[out->app_argc++] = argv[i];
+			break;
 		}
 	}
 	out->app_argv[out->app_argc] = NULL;

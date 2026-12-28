@@ -88,10 +88,6 @@ def check_cfi(obj_path, objdump):
     required_syms = [
         "init_module",
         "cleanup_module",
-        "kx_cfi_smp_tramp",
-        "kx_cfi_task_work_tramp",
-        "kx_cfi_uprobe_handler_tramp",
-        "kx_cfi_uprobe_ret_tramp",
     ]
     lines = dis_out.splitlines()
     for sym in required_syms:

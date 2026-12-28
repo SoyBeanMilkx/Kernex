@@ -12,7 +12,7 @@ static void on_getpid(struct kx_hook_args *args) {
 }
 
 static int mini_init(struct kx_client *c) {
-	c->api->log(KX_LOG_INFO, "demo_mini: loaded (cid=%u)\n", (uint64_t)c->client_id);
+	kx_log(c, KX_LOG_INFO, "demo_mini: loaded (cid=%u)\n", (uint64_t)kx_client_id(c));
 	return kx_hook_add_sym(c, KX_SYS_GETPID, on_getpid, NULL, c, &g_hook);
 }
 

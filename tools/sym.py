@@ -2,6 +2,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,48 @@ def find_addr2line(explicit: str) -> str:
             return hits[0]
     return "llvm-addr2line"
 
+def clean_frame(line: str) -> str:
+    return re.sub(r"^\s*\(inlined by\)\s*", "", line).strip()
+
+def parse_addr2line_groups(output: str):
+    groups = []
+    for line in output.splitlines():
+        m = re.match(r"^0x[0-9a-fA-F]+(?::\s*(.*))?$", line)
+        if m:
+            rest = (m.group(1) or "").strip()
+            groups.append([rest] if rest else [])
+        elif groups:
+            frame = clean_frame(line)
+            if frame:
+                groups[-1].append(frame)
+    return groups
+
+def symbolize_offsets(tool: str, elf: str, offsets):
+    cmd = [tool, "-a", "-f", "-i", "-p", "-e", elf] + offsets
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr)
+        sys.exit(p.returncode)
+
+    groups = parse_addr2line_groups(p.stdout)
+    if len(groups) == len(offsets) and all(groups):
+        return [" -> ".join(g) for g in groups]
+
+    results = []
+    for off in offsets:
+        p1 = subprocess.run(
+            [tool, "-f", "-i", "-p", "-e", elf, off],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if p1.returncode != 0:
+            sys.stderr.write(p1.stderr)
+            sys.exit(p1.returncode)
+        frames = [clean_frame(ln) for ln in p1.stdout.splitlines() if ln.strip()]
+        results.append(" -> ".join(frames) if frames else "?? ??:0")
+    return results
+
 def main():
     ap = argparse.ArgumentParser(description="Symbolize kx_hub runtime addresses")
     ap.add_argument("--elf", default="build/kx_hub.elf", help="Unstripped kx_hub.elf path")
@@ -41,13 +84,8 @@ def main():
         off = (val - base) if val >= base else val
         offsets.append(f"0x{off:x}")
 
-    cmd = [tool, "-f", "-i", "-p", "-e", args.elf] + offsets
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if p.returncode != 0:
-        sys.stderr.write(p.stderr)
-        sys.exit(p.returncode)
-
-    for raw, off, line in zip(args.addrs, offsets, p.stdout.splitlines()):
+    resolved = symbolize_offsets(tool, args.elf, offsets)
+    for raw, off, line in zip(args.addrs, offsets, resolved):
         print(f"{raw} (+{off}): {line}")
 
 if __name__ == "__main__":

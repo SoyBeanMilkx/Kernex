@@ -14,7 +14,7 @@ static volatile uint64_t g_hits;
 
 static void on_getpid(struct kx_hook_args *args) {
 	(void)args;
-	kx_atomic_add_fetch(&g_hits, 1ULL);
+	__atomic_add_fetch(&g_hits, 1ULL, __ATOMIC_RELAXED);
 }
 
 static int64_t on_rpc_ping(uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, void *ctx) {
@@ -23,9 +23,9 @@ static int64_t on_rpc_ping(uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, v
 	(void)a4;
 	(void)a5;
 	struct kx_client *c = (struct kx_client *)ctx;
-	if (c->api->auth_check(KX_AUTH_ROOT) != KX_OK)
+	if (kx_auth_check(c, KX_AUTH_ROOT) != KX_OK)
 		return -KX_EPERM;
-	return (int64_t)kx_atomic_load_acq(&g_hits);
+	return (int64_t)__atomic_load_n(&g_hits, __ATOMIC_ACQUIRE);
 }
 
 static int rpc_init(struct kx_client *c) {

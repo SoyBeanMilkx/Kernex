@@ -15,77 +15,90 @@ extern const size_t __kx_embedded_ko_gz_len;
 KX_WEAK const kx_app_main_fn_t __kx_app_main = NULL;
 KX_WEAK const kx_app_exit_fn_t __kx_app_exit = NULL;
 
-static volatile sig_atomic_t g_loaded = 0;
-static volatile sig_atomic_t g_keep_ko = 0;
-static volatile sig_atomic_t g_cleaned_up = 0;
-static volatile sig_atomic_t g_stop_requested = 0;
-static volatile sig_atomic_t g_unload_rc = 0;
-static struct kx_load_opts g_load_opts;
-static struct kx_run_ops g_ops;
+static struct kx_run_state g_run;
+static int g_atexit_registered = 0;
 
 const char *kx_app_module_name(void) {
 	return __kx_embedded_mod_name;
 }
 
-static int cleanup_module(void) {
-	if (!g_loaded || g_keep_ko)
+static void run_app_exit_once(void) {
+	if (!g_run.app_started || !g_run.ops.app_exit)
+		return;
+	if (__sync_lock_test_and_set(&g_run.app_exited, 1) != 0)
+		return;
+	g_run.ops.app_exit();
+}
+
+static int unload_ko_once(void) {
+	if (!g_run.ko_loaded || g_run.keep_ko)
 		return 0;
-	if (__sync_lock_test_and_set(&g_cleaned_up, 1) != 0)
-		return (int)g_unload_rc;
+	if (__sync_lock_test_and_set(&g_run.ko_unloaded, 1) != 0)
+		return g_run.unload_rc;
 
-	if (g_ops.app_exit)
-		g_ops.app_exit();
-
-	int rc = g_ops.unload_ko(__kx_embedded_mod_name, &g_load_opts);
-	g_loaded = 0;
-	g_unload_rc = rc;
+	int rc = g_run.ops.unload_ko(__kx_embedded_mod_name, &g_run.load_opts);
+	g_run.ko_loaded = 0;
+	g_run.unload_rc = rc;
 	if (rc != 0) {
 		fprintf(stderr, "[cortex] unload '%s' failed: %d (%s)\n", __kx_embedded_mod_name,
 			rc, strerror(-rc));
-	} else if (!g_ops.app_main) {
+	} else if (!g_run.ops.app_main) {
 		printf("[cortex] unloaded '%s'\n", __kx_embedded_mod_name);
 	}
 	return rc;
 }
 
+static int finish_run(void) {
+	run_app_exit_once();
+	return unload_ko_once();
+}
+
 static void atexit_cleanup(void) {
-	int rc = cleanup_module();
-	if (rc != 0 && g_ops.install_handlers) {
+	int rc = finish_run();
+	if (rc != 0 && g_run.ops.install_handlers) {
 		fflush(NULL);
 		_exit(1);
 	}
 }
 
 static void on_signal(int sig) {
-	if (!g_ops.app_main && !g_stop_requested) {
-		g_stop_requested = 1;
+	if (!g_run.ops.app_main && !g_run.stop_requested) {
+		g_run.stop_requested = 1;
 		return;
 	}
 
-	if (g_loaded && !g_keep_ko && __sync_lock_test_and_set(&g_cleaned_up, 1) == 0) {
-		if (g_ops.app_exit)
-			g_ops.app_exit();
+	run_app_exit_once();
+	if (g_run.ko_loaded && !g_run.keep_ko &&
+		__sync_lock_test_and_set(&g_run.ko_unloaded, 1) == 0) {
 #if defined(__linux__)
 		(void)syscall(__NR_delete_module, __kx_embedded_mod_name, O_NONBLOCK);
 #endif
-		g_loaded = 0;
+		g_run.ko_loaded = 0;
 	}
 	_exit(128 + sig);
+}
+
+static void install_lifecycle_handlers(void) {
+	if (!g_atexit_registered) {
+		atexit(atexit_cleanup);
+		g_atexit_registered = 1;
+	}
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_signal;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
 }
 
 int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 	if (!ops || !ops->load_gz || !ops->unload_ko || !ops->print_status)
 		return 1;
 
-	g_loaded = 0;
-	g_keep_ko = 0;
-	g_cleaned_up = 0;
-	g_stop_requested = 0;
-	g_unload_rc = 0;
-	memset(&g_load_opts, 0, sizeof(g_load_opts));
-	g_ops = *ops;
+	memset(&g_run, 0, sizeof(g_run));
+	g_run.ops = *ops;
 
-	int pure_module = (g_ops.app_main == NULL);
+	int pure_module = (g_run.ops.app_main == NULL);
 
 	char **app_argv = (char **)calloc((size_t)argc + 1U, sizeof(char *));
 	if (!app_argv)
@@ -104,8 +117,8 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 		return 2;
 	}
 
-	g_load_opts = cli.load_opts;
-	g_keep_ko = cli.keep_ko;
+	g_run.load_opts = cli.load_opts;
+	g_run.keep_ko = cli.keep_ko;
 
 	if (cli.do_help) {
 		kx_cli_print_help(argv[0], __kx_embedded_mod_name, pure_module);
@@ -114,13 +127,13 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 	}
 
 	if (cli.do_status) {
-		int rc = g_ops.print_status(0);
+		int rc = g_run.ops.print_status(0);
 		free(app_argv);
 		return (rc == 0) ? 0 : 1;
 	}
 
 	if (cli.do_unload) {
-		int rc = g_ops.unload_ko(__kx_embedded_mod_name, &g_load_opts);
+		int rc = g_run.ops.unload_ko(__kx_embedded_mod_name, &g_run.load_opts);
 		if (rc != 0)
 			fprintf(stderr, "[cortex] unload '%s' failed: %d (%s)\n",
 				__kx_embedded_mod_name, rc, strerror(-rc));
@@ -128,7 +141,7 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 		return (rc == 0) ? 0 : 1;
 	}
 
-	int rc = g_ops.load_gz(__kx_embedded_ko_gz, __kx_embedded_ko_gz_len, &g_load_opts);
+	int rc = g_run.ops.load_gz(__kx_embedded_ko_gz, __kx_embedded_ko_gz_len, &g_run.load_opts);
 	if (rc == -EEXIST) {
 		if (pure_module) {
 			printf("[cortex] '%s' is already loaded (run '%s --unload' to remove)\n",
@@ -136,40 +149,34 @@ int kx_run_with_ops(int argc, char **argv, const struct kx_run_ops *ops) {
 			free(app_argv);
 			return 0;
 		}
-		g_keep_ko = 1;
+		g_run.keep_ko = 1;
 	} else if (rc != 0) {
 		fprintf(stderr, "[cortex] load '%s' failed: %d (%s)\n", __kx_embedded_mod_name, rc,
 			strerror(-rc));
 		free(app_argv);
 		return 1;
 	} else {
-		g_loaded = 1;
+		g_run.ko_loaded = 1;
 	}
 
-	if (g_ops.install_handlers) {
-		atexit(atexit_cleanup);
-		struct sigaction sa;
-		memset(&sa, 0, sizeof(sa));
-		sa.sa_handler = on_signal;
-		sigemptyset(&sa.sa_mask);
-		sigaction(SIGINT, &sa, NULL);
-		sigaction(SIGTERM, &sa, NULL);
-	}
+	if (g_run.ops.install_handlers)
+		install_lifecycle_handlers();
 
 	int app_rc = 0;
-	if (g_ops.app_main) {
-		app_rc = g_ops.app_main(cli.app_argc, cli.app_argv);
-	} else if (g_keep_ko) {
+	if (g_run.ops.app_main) {
+		g_run.app_started = 1;
+		app_rc = g_run.ops.app_main(cli.app_argc, cli.app_argv);
+	} else if (g_run.keep_ko) {
 		printf("[cortex] loaded '%s' (resident; run '%s --unload' to remove)\n",
 			__kx_embedded_mod_name, argv[0]);
 	} else {
 		printf("[cortex] loaded '%s' (press Ctrl+C to unload)\n", __kx_embedded_mod_name);
 		fflush(stdout);
-		while (!g_stop_requested)
+		while (!g_run.stop_requested)
 			pause();
 	}
 
-	int unload_rc = cleanup_module();
+	int unload_rc = finish_run();
 	free(app_argv);
 	if (app_rc != 0)
 		return app_rc;

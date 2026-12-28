@@ -99,18 +99,6 @@ int kx_kallsyms_fill_boot(const char *kallsyms_path, struct kx_boot_blob *boot) 
 			boot->start_btf_addr = (uint64_t)addr;
 		else if (!boot->stop_btf_addr && strcmp(name, "__stop_BTF") == 0)
 			boot->stop_btf_addr = (uint64_t)addr;
-		else if (!boot->breakpoint_handler_addr && sym_matches(name, "breakpoint_handler"))
-			boot->breakpoint_handler_addr = (uint64_t)addr;
-		else if (!boot->watchpoint_handler_addr && sym_matches(name, "watchpoint_handler"))
-			boot->watchpoint_handler_addr = (uint64_t)addr;
-		else if (!boot->single_step_handler_addr &&
-			 sym_matches(name, "single_step_handler"))
-			boot->single_step_handler_addr = (uint64_t)addr;
-		else if (!boot->hw_bp_switch_addr &&
-			 sym_matches(name, "hw_breakpoint_thread_switch"))
-			boot->hw_bp_switch_addr = (uint64_t)addr;
-		else if (!boot->schedule_tail_addr && sym_matches(name, "schedule_tail"))
-			boot->schedule_tail_addr = (uint64_t)addr;
 	}
 
 	fclose(fp);

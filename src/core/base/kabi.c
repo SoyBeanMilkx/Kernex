@@ -24,12 +24,6 @@ static void seed_syms_from_boot(struct kx_ksyms *k, const struct kx_boot_blob *b
 	k->synchronize_rcu = (kfn_synchronize_rcu_t)(uintptr_t)boot->synchronize_rcu_addr;
 	k->start_btf = boot->start_btf_addr;
 	k->stop_btf = boot->stop_btf_addr;
-	k->breakpoint_handler_addr = boot->breakpoint_handler_addr;
-	k->watchpoint_handler_addr = boot->watchpoint_handler_addr;
-	k->single_step_handler_addr = boot->single_step_handler_addr;
-	k->hw_bp_switch_addr = boot->hw_bp_switch_addr;
-	k->hw_bp_switch_is_raw = 0U;
-	k->schedule_tail_addr = boot->schedule_tail_addr;
 }
 
 static void resolve_common_syms(struct kx_ksyms *k) {
@@ -67,17 +61,6 @@ static void resolve_common_syms(struct kx_ksyms *k) {
 	k->raw_copy_to_user =
 		(kfn_copy_to_user_t)(uintptr_t)kx_kallsyms_lookup("__arch_copy_to_user");
 	k->ktime_get_ns = (kfn_ktime_get_ns_t)(uintptr_t)kx_kallsyms_lookup("ktime_get_ns");
-	k->memstart_addr_sym = kx_kallsyms_lookup("memstart_addr");
-	k->kimage_voffset_sym = kx_kallsyms_lookup("kimage_voffset");
-
-	if (!k->breakpoint_handler_addr)
-		k->breakpoint_handler_addr = kx_kallsyms_lookup("breakpoint_handler");
-	if (!k->watchpoint_handler_addr)
-		k->watchpoint_handler_addr = kx_kallsyms_lookup("watchpoint_handler");
-	if (!k->single_step_handler_addr)
-		k->single_step_handler_addr = kx_kallsyms_lookup("single_step_handler");
-	if (!k->schedule_tail_addr)
-		k->schedule_tail_addr = kx_kallsyms_lookup("schedule_tail");
 }
 
 static void resolve_compat_syms(struct kx_ksyms *k) {
@@ -94,8 +77,7 @@ static void resolve_compat_syms(struct kx_ksyms *k) {
 	if (!k->module_alloc)
 		k->module_alloc = (kfn_module_alloc_t)(uintptr_t)kx_kallsyms_lookup("module_alloc");
 
-	/* Linux 6.10+: CONFIG_MEM_ALLOC_PROFILING renamed __kmalloc/vmalloc to
-	 * *_noprof */
+	/* Linux 6.10+: CONFIG_MEM_ALLOC_PROFILING renamed __kmalloc/vmalloc to *_noprof */
 	k->kmalloc = (kfn_kmalloc_t)(uintptr_t)lookup_pair("__kmalloc_noprof", "__kmalloc");
 	k->vmalloc = (kfn_vmalloc_t)(uintptr_t)lookup_pair("vmalloc_noprof", "vmalloc");
 
@@ -105,17 +87,6 @@ static void resolve_compat_syms(struct kx_ksyms *k) {
 
 	/* Linux 5.15+: printk renamed to _printk (5.10 uses printk) */
 	k->printk = (kfn_printk_t)(uintptr_t)lookup_pair("_printk", "printk");
-
-	/* LTO/inlined fallback: hook __switch_to when hw_breakpoint_thread_switch is
-	 * absent */
-	if (!k->hw_bp_switch_addr) {
-		k->hw_bp_switch_addr = kx_kallsyms_lookup("hw_breakpoint_thread_switch");
-		if (!k->hw_bp_switch_addr) {
-			k->hw_bp_switch_addr = kx_kallsyms_lookup("__switch_to");
-			if (k->hw_bp_switch_addr)
-				k->hw_bp_switch_is_raw = 1U;
-		}
-	}
 }
 
 void kx_kabi_resolve_syms(const struct kx_boot_blob *boot) {
@@ -134,28 +105,15 @@ void kx_kabi_init_offsets(void) {
 	kx_memset(o, 0, sizeof(*o));
 	o->task_pid = -1;
 	o->task_tgid = -1;
-	o->task_mm = -1;
-	o->task_active_mm = -1;
 	o->task_cred = -1;
-	o->task_real_cred = -1;
-	o->task_stack = -1;
-	o->pt_regs_size = -1;
-	o->mm_pgd = -1;
 	o->cred_uid = -1;
 	o->cred_euid = -1;
 	o->cred_cap_effective = -1;
-	o->thread_size = 16384U; /* arm64 4K/16K default THREAD_SIZE */
 
 	if (kx_btf_available_impl()) {
 		o->task_pid = kx_btf_member_offset_impl("task_struct", "pid");
 		o->task_tgid = kx_btf_member_offset_impl("task_struct", "tgid");
-		o->task_mm = kx_btf_member_offset_impl("task_struct", "mm");
-		o->task_active_mm = kx_btf_member_offset_impl("task_struct", "active_mm");
 		o->task_cred = kx_btf_member_offset_impl("task_struct", "cred");
-		o->task_real_cred = kx_btf_member_offset_impl("task_struct", "real_cred");
-		o->task_stack = kx_btf_member_offset_impl("task_struct", "stack");
-		o->pt_regs_size = kx_btf_struct_size_impl("pt_regs");
-		o->mm_pgd = kx_btf_member_offset_impl("mm_struct", "pgd");
 		o->cred_uid = kx_btf_member_offset_impl("cred", "uid");
 		o->cred_euid = kx_btf_member_offset_impl("cred", "euid");
 		o->cred_cap_effective = kx_btf_member_offset_impl("cred", "cap_effective");
@@ -166,8 +124,8 @@ void kx_kabi_init_offsets(void) {
 		}
 	}
 
-	/* No-BTF fallback: Linux 6.12+ widened cred.usage from atomic_t (4B) to
-	 * atomic_long_t (8B) */
+	/* No-BTF fallback: Linux 6.12+ widened cred.usage from atomic_t (4B) to atomic_long_t (8B)
+	 */
 	int is_k612 = (g_kx_hub.kernel_version >= 0x060c00U);
 	if (o->cred_uid < 0)
 		o->cred_uid = is_k612 ? 8 : 4;

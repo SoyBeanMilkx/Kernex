@@ -28,22 +28,14 @@ typedef uint64_t (*kfn_copy_to_user_t)(void *to, const void *from, uint64_t n);
 typedef int64_t (*kfn_copy_from_user_nofault_t)(void *dst, const void *src, uint64_t size);
 typedef uint64_t (*kfn_ktime_get_ns_t)(void);
 typedef int (*kfn_printk_t)(const char *fmt, ...);
-typedef int (*kfn_on_each_cpu_t)(void (*func)(void *info), void *info, int wait);
 
 struct kx_kern_offsets {
 	int32_t task_pid;           /* task_struct->pid */
 	int32_t task_tgid;          /* task_struct->tgid */
-	int32_t task_mm;            /* task_struct->mm */
-	int32_t task_active_mm;     /* task_struct->active_mm */
 	int32_t task_cred;          /* task_struct->cred */
-	int32_t task_real_cred;     /* task_struct->real_cred */
-	int32_t task_stack;         /* task_struct->stack */
-	int32_t pt_regs_size;       /* sizeof(struct pt_regs) */
-	int32_t mm_pgd;             /* mm_struct->pgd */
 	int32_t cred_uid;           /* cred->uid (kuid_t) */
 	int32_t cred_euid;          /* cred->euid */
 	int32_t cred_cap_effective; /* cred->cap_effective (kernel_cap_t, 8B) */
-	uint32_t thread_size;       /* arm64 THREAD_SIZE */
 	int32_t valid;
 };
 
@@ -73,14 +65,6 @@ struct kx_ksyms {
 	uint64_t prctl_addr;
 	uint64_t start_btf;
 	uint64_t stop_btf;
-	uint64_t memstart_addr_sym;
-	uint64_t kimage_voffset_sym;
-	uint64_t breakpoint_handler_addr;
-	uint64_t watchpoint_handler_addr;
-	uint64_t single_step_handler_addr;
-	uint64_t hw_bp_switch_addr;
-	uint64_t schedule_tail_addr;
-	uint32_t hw_bp_switch_is_raw;
 };
 
 struct kx_hub_state {
@@ -123,7 +107,6 @@ int kx_set_mem_rx(uint64_t addr, uint64_t size);
 uint32_t kx_kutil_current_uid(void);
 int32_t kx_kutil_current_tid(void);
 int32_t kx_kutil_current_tgid(void);
-uint64_t kx_kutil_current_mm(void);
 uint64_t kx_kutil_time_ns(void);
 int32_t kx_kutil_auth_check(uint32_t req_flags);
 int64_t kx_kutil_copy_from_user(void *dst, const void *usrc, uint64_t len);
@@ -131,12 +114,13 @@ int64_t kx_kutil_copy_to_user(void *udst, const void *src, uint64_t len);
 int64_t kx_kutil_copy_from_user_nofault(void *dst, const void *usrc, uint64_t len);
 void *kx_kutil_alloc(uint64_t size, uint32_t flags);
 void kx_kutil_free(void *ptr, uint32_t flags);
+void kx_kutil_log_raw(uint32_t level, const char *fmt, uint64_t a0, uint64_t a1, uint64_t a2,
+	uint64_t a3, uint64_t a4, uint64_t a5);
 void kx_kutil_log(uint32_t level, const char *fmt, ...);
 
 uint64_t kx_kallsyms_lookup(const char *name);
 uint64_t kx_kallsyms_lookup_fuzzy(const char *base_name);
 
-struct kx_btf_ctx;
 int32_t kx_btf_init_buf(const void *btf_data, uint64_t btf_len);
 void kx_btf_reset(void);
 int32_t kx_btf_available_impl(void);
@@ -146,15 +130,6 @@ int32_t kx_btf_member_info_impl(
 	const char *struct_name, const char *member_name, struct kx_btf_member_info *out);
 int32_t kx_btf_func_info_impl(const char *func_name, struct kx_btf_func_info *out);
 int32_t kx_btf_enum_value_impl(const char *enum_name, const char *item_name, int64_t *out_val);
-
-int32_t kx_pgtable_init(void);
-void kx_pgtable_init_from_regs(
-	uint64_t tcr, uint64_t mair, uint64_t page_offset, uint64_t phys_offset, int at_verified);
-int32_t kx_pgtable_info_impl(struct kx_pgtable_info *out);
-int32_t kx_pgtable_entry_impl(uint64_t pgd_virt, uint64_t va, struct kx_pte_result *out);
-uint64_t kx_pgtable_phys_impl(uint64_t pgd_virt, uint64_t va);
-uint64_t kx_virt_to_phys_impl(uint64_t va);
-uint64_t kx_phys_to_virt_impl(uint64_t pa);
 
 int32_t kx_hook_subsystem_init(void);
 void kx_hook_subsystem_fini(void);
@@ -172,20 +147,6 @@ int32_t kx_hook_del_by_addr_impl(
 uint32_t kx_hook_reclaim_client(uint32_t client_id);
 void kx_hook_fill_stats(struct kx_status_snapshot *snap);
 uint32_t kx_hook_count_client(uint32_t client_id);
-
-int32_t kx_hwbp_subsystem_init(void);
-void kx_hwbp_subsystem_fini(void);
-int32_t kx_hwbp_caps_impl(uint32_t *out_brp, uint32_t *out_wrp);
-void kx_hwbp_probe_cpu_impl(void);
-int32_t kx_brp_alloc_impl(uint32_t client_id, const struct kx_brp_cfg *cfg, uint64_t *out_handle);
-int32_t kx_brp_free_impl(uint32_t client_id, uint64_t handle);
-int32_t kx_wrp_alloc_impl(uint32_t client_id, const struct kx_wrp_cfg *cfg, uint64_t *out_handle);
-int32_t kx_wrp_free_impl(uint32_t client_id, uint64_t handle);
-int32_t kx_ss_enable_impl(uint32_t client_id, const struct kx_ss_cfg *cfg, uint64_t *out_handle);
-int32_t kx_ss_disable_impl(uint32_t client_id, uint64_t handle);
-uint32_t kx_hwbp_reclaim_client(uint32_t client_id);
-void kx_hwbp_fill_stats(struct kx_status_snapshot *snap);
-void kx_hwbp_count_client(uint32_t client_id, uint32_t *brp, uint32_t *wrp, uint32_t *ss);
 
 int32_t kx_rpc_subsystem_init(void);
 void kx_rpc_subsystem_fini(void);

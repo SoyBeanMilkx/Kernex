@@ -14,14 +14,14 @@ static volatile uint64_t g_total_ns;
 
 static void primary_before(struct kx_hook_args *args) {
 	struct kx_client *c = (struct kx_client *)args->udata;
-	args->local[0] = c->api->time_ns();
-	kx_atomic_add_fetch(&g_hits, 1ULL);
+	args->local[0] = kx_time_ns(c);
+	__atomic_add_fetch(&g_hits, 1ULL, __ATOMIC_RELAXED);
 }
 
 static void primary_after(struct kx_hook_args *args) {
 	struct kx_client *c = (struct kx_client *)args->udata;
-	uint64_t dt = c->api->time_ns() - args->local[0];
-	kx_atomic_add_fetch(&g_total_ns, dt);
+	uint64_t dt = kx_time_ns(c) - args->local[0];
+	__atomic_add_fetch(&g_total_ns, dt, __ATOMIC_RELAXED);
 }
 
 static void secondary_before(struct kx_hook_args *args) {
@@ -62,7 +62,7 @@ static int hook_init(struct kx_client *c) {
 	}
 
 	kx_hook_set_enabled(c, g_hook_secondary, 1);
-	c->api->log(KX_LOG_INFO, "demo_hook: stacked 2 hooks on 0x%llx\n", target);
+	kx_log(c, KX_LOG_INFO, "demo_hook: stacked 2 hooks on 0x%llx\n", target);
 	return 0;
 }
 
@@ -71,8 +71,9 @@ static void hook_exit(struct kx_client *c) {
 		kx_hook_del(c, g_hook_secondary);
 	if (g_hook_primary)
 		kx_hook_del(c, g_hook_primary);
-	c->api->log(KX_LOG_INFO, "demo_hook: hits=%llu total_ns=%llu\n",
-		kx_atomic_load_acq(&g_hits), kx_atomic_load_acq(&g_total_ns));
+	kx_log(c, KX_LOG_INFO, "demo_hook: hits=%llu total_ns=%llu\n",
+		__atomic_load_n(&g_hits, __ATOMIC_ACQUIRE),
+		__atomic_load_n(&g_total_ns, __ATOMIC_ACQUIRE));
 }
 
 KX_INIT(hook_init);

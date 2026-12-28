@@ -4,6 +4,8 @@
 #include "../core/proto.h"
 #include "kernex.h"
 
+#include <signal.h>
+
 #if defined(__linux__)
 #include <sys/syscall.h>
 #ifndef __NR_init_module
@@ -148,6 +150,36 @@ struct kx_run_ops {
 	int install_handlers;
 };
 
+struct kx_run_state {
+	volatile sig_atomic_t ko_loaded;
+	volatile sig_atomic_t keep_ko;
+	volatile sig_atomic_t ko_unloaded;
+	volatile sig_atomic_t app_started;
+	volatile sig_atomic_t app_exited;
+	volatile sig_atomic_t stop_requested;
+	volatile sig_atomic_t unload_rc;
+	struct kx_load_opts load_opts;
+	struct kx_run_ops ops;
+};
+
+enum kx_cli_opt_id {
+	KX_OPT_KEEP = 0,
+	KX_OPT_UNLOAD,
+	KX_OPT_STATUS,
+	KX_OPT_DONOR,
+	KX_OPT_FORCE_PATCH,
+	KX_OPT_VERBOSE,
+	KX_OPT_HELP,
+};
+
+struct kx_cli_opt_spec {
+	enum kx_cli_opt_id id;
+	const char *name;
+	const char *short_opt;
+	const char *arg_name;
+	const char *desc;
+};
+
 void kx_cli_print_help(const char *prog, const char *mod_name, int pure_module);
 int kx_cli_parse(
 	int argc, char **argv, int pure_module, struct kx_cli_args *out, const char **out_bad_arg);
@@ -164,6 +196,7 @@ int kx_read_u32_le(const uint8_t *p, uint32_t *out);
 void kx_write_u32_le(uint8_t *p, uint32_t val);
 
 int kx_user_discover(struct kx_discover_reply *out);
+int kx_user_status(struct kx_status_snapshot *out);
 int kx_user_decompress_gz(const uint8_t *gz_buf, size_t gz_len, uint8_t **out_buf, size_t *out_len);
 int kx_user_load_ko_mem(const uint8_t *ko_buf, size_t ko_len, const struct kx_load_opts *opts);
 int kx_user_load_ko_gz(const uint8_t *gz_buf, size_t gz_len, const struct kx_load_opts *opts);

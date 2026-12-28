@@ -2,7 +2,7 @@
 
 面向 Android ARM64（Linux 5.10–6.12 GKI）的免内核源码内核模块框架。
 
-内置纯 PIC 自举共享微核（Inline Hook Chain、硬件断点/观察点/单步仲裁、统一 `prctl` RPC、共享 BTF、ARM64 4K/16K 页表遍历）与 Cortex 单文件运行时。开发者只需写一个 `.c` 文件并 `#include "kernex.h"`，即可直接编译为内嵌压缩 `.ko` 的单个 Android 可执行程序——运行时纯内存解压、自适应目标机内核（vermagic / CRC / `struct module` / LTO-CFI / KCFI）并加载，退出自动卸载。
+内置纯 PIC 自举共享微核（多模块 Inline Hook 链仲裁、统一 `prctl` RPC、共享 BTF 查询）与 Cortex 单文件运行时。开发者只需写一个 `.c` 文件并 `#include "kernex.h"`，即可直接编译为内嵌压缩 `.ko` 的单个 Android 可执行程序——运行时纯内存解压、自适应目标机内核（vermagic / CRC / `struct module` / LTO-CFI / KCFI）并加载，退出自动卸载。
 
 ## 目录结构
 
@@ -12,14 +12,13 @@ kernex/
 │   ├── kernex.h              # 公共核心头文件
 │   └── syscall.h             # ARM64 系统调用符号常量（按需引入）
 ├── src/
-│   ├── core/                 # 纯 PIC 嵌入式共享微核（base / ctrl / hook / hwbp）
+│   ├── core/                 # 纯 PIC 嵌入式共享微核（base / ctrl / hook）
 │   ├── sdk/                  # EL1 内核静态库 -> libkernex.a
 │   └── user/                 # EL0 单文件运行时 -> libcortex.a
 ├── demo/
 │   ├── mini/main.c           # 最小入门：单行 Hook，省略 KX_EXIT 自动回收
 │   ├── hook/main.c           # Hook 链进阶：优先级叠加、重入保护、before/after、local[]、动态启停
-│   ├── hwbp/main.c           # 硬件调试仲裁：BRP/WRP 分配、掩码单步放行、鉴权 RPC 控制
-│   ├── probe/main.c          # 内核探测与 CFI 桥接：共享 BTF、ARM64 页表翻译、kx_on_each_cpu
+│   ├── probe/main.c          # 内核探测：共享 BTF 结构体/成员偏移查询、符号解析与版本获取
 │   └── rpc/main.c            # 自定义 prctl RPC + 可选用户态 KX_APP_MAIN/KX_APP_EXIT 单文件联动
 ├── tools/                    # check.py / pack.py / sym.py / kernex.cmake
 └── CMakeLists.txt
@@ -42,7 +41,7 @@ static void on_getpid(struct kx_hook_args *args) {
 }
 
 static int mini_init(struct kx_client *c) {
-	c->api->log(KX_LOG_INFO, "demo_mini: loaded (cid=%u)\n", (uint64_t)c->client_id);
+	kx_log(c, KX_LOG_INFO, "demo_mini: loaded (cid=%u)\n", (uint64_t)kx_client_id(c));
 	return kx_hook_add_sym(c, KX_SYS_GETPID, on_getpid, NULL, c, &g_hook);
 }
 

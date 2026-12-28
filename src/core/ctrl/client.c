@@ -106,15 +106,14 @@ int32_t kx_client_detach_impl(uint32_t client_id, struct kx_hub_teardown_info *o
 		return -KX_ENOENT;
 
 	uint32_t leak_hooks = kx_hook_reclaim_client(client_id);
-	uint32_t leak_hwbp = kx_hwbp_reclaim_client(client_id);
 	uint32_t leak_rpc = kx_rpc_reclaim_client(client_id);
-	uint32_t total_leaks = leak_hooks + leak_hwbp + leak_rpc;
+	uint32_t total_leaks = leak_hooks + leak_rpc;
 
 	if (total_leaks > 0U) {
 		kx_kutil_log(KX_LOG_WARN,
-			"kernex: client '%s' (id=%u) leaked %u resources (hooks=%u hwbp=%u "
-			"rpc=%u), auto-reclaimed\n",
-			cname, client_id, total_leaks, leak_hooks, leak_hwbp, leak_rpc);
+			"kernex: client '%s' (id=%u) leaked %u resources (hooks=%u rpc=%u), "
+			"auto-reclaimed\n",
+			cname, client_id, total_leaks, leak_hooks, leak_rpc);
 	}
 
 	if (out_teardown)
@@ -163,11 +162,6 @@ void kx_hub_fill_discover_reply(struct kx_discover_reply *out) {
 			c_cnt++;
 	kx_spin_unlock_irqrestore_impl(&g_clients.lock, irq);
 	out->client_count = c_cnt;
-
-	uint32_t brp_tot = 0, wrp_tot = 0;
-	kx_hwbp_caps_impl(&brp_tot, &wrp_tot);
-	out->brp_total = brp_tot;
-	out->wrp_total = wrp_tot;
 }
 
 int32_t kx_query_status_impl(struct kx_status_snapshot *out_status) {
@@ -187,7 +181,6 @@ int32_t kx_query_status_impl(struct kx_status_snapshot *out_status) {
 		struct kx_client_stat *cs = &out_status->clients[nc++];
 		cs->client_id = cid;
 		cs->hooks_owned = kx_hook_count_client(cid);
-		kx_hwbp_count_client(cid, &cs->brp_owned, &cs->wrp_owned, &cs->ss_owned);
 		cs->rpc_owned = kx_rpc_count_client(cid);
 		kx_strlcpy(cs->name, g_clients.clients[i].name, sizeof(cs->name));
 	}
@@ -197,6 +190,5 @@ int32_t kx_query_status_impl(struct kx_status_snapshot *out_status) {
 	out_status->summary.client_count = nc;
 
 	kx_hook_fill_stats(out_status);
-	kx_hwbp_fill_stats(out_status);
 	return KX_OK;
 }
